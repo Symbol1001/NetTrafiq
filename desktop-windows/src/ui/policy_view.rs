@@ -1,7 +1,6 @@
 //! Firewall PolicyEngine rules & New App Alerts management tab (Light/Dark + i18n).
 
 use crate::api::{DesktopEngine, NewAppAlert};
-use crate::enforce::relaunch_as_admin;
 use crate::policy::PolicyRule;
 use crate::ui::i18n::Strings;
 use crate::ui::theme::{aligned_row, card_frame_for, centered_header_cell, pill_badge_for, ThemePalette};
@@ -40,11 +39,10 @@ impl PolicyViewState {
         alerts: &[NewAppAlert],
         p: ThemePalette,
         s: &Strings,
-    ) -> bool {
-        let mut request_quit_for_elevation = false;
+    ) {
         let (summary, rules, enforce) = engine.policy_overview();
 
-        // Top policy & active Windows Firewall status banner (strict Y-axis alignment)
+        // Top status: always linked to Defender unless NETTRAFIQ_ENFORCE=0 (no enable checkbox)
         aligned_row(ui, 28.0, |ui| {
             let mode_col = if enforce.enforce_enabled { p.success } else { p.accent };
             let mode_txt = if enforce.enforce_enabled {
@@ -54,41 +52,20 @@ impl PolicyViewState {
             };
             pill_badge_for(ui, &mode_txt, mode_col, p.mode);
 
-            let mut active = enforce.enforce_enabled;
-            if ui.checkbox(&mut active, s.pol_enable_fw_chk).changed() {
-                match engine.set_active_firewall(active) {
-                    Ok(_) => {
-                        self.feedback = Some(if active {
-                            "Windows Firewall active blocking enabled".into()
-                        } else {
-                            "Switched back to record-only mode (NetTrafiq_* rules cleared)".into()
-                        });
-                    }
-                    Err(e) => self.feedback = Some(e),
-                }
+            if !enforce.is_admin {
+                pill_badge_for(ui, s.sec_non_admin, p.warning, p.mode);
             }
-            if !enforce.is_admin
-                && !enforce.enforce_enabled
-                && ui
-                    .button(RichText::new(s.pol_need_admin_btn).color(p.warning))
-                    .clicked()
-            {
-                match engine.set_active_firewall(true) {
-                    Ok(_) => {
-                        self.feedback =
-                            Some("Active blocking enabled via UAC helper".into());
-                    }
-                    Err(e) => self.feedback = Some(e),
-                }
-            }
-            if ui
-                .small_button(RichText::new(s.menu_relaunch_admin).color(p.text_muted))
-                .clicked()
-            {
-                match relaunch_as_admin() {
-                    Ok(()) => request_quit_for_elevation = true,
-                    Err(e) => self.feedback = Some(e),
-                }
+            if !enforce.windows_firewall_on {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("⚠ {}", s.pol_fw_os_off))
+                            .color(p.danger)
+                            .strong()
+                            .size(11.0),
+                    )
+                    .sense(egui::Sense::hover()),
+                )
+                .on_hover_text(s.pol_fw_os_off_hint);
             }
 
             ui.label(
@@ -389,6 +366,5 @@ impl PolicyViewState {
         if let Some(id) = to_delete {
             let _ = engine.delete_rule(&id);
         }
-        request_quit_for_elevation
     }
 }

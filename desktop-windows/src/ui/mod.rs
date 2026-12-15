@@ -3,6 +3,7 @@
 //! with runtime Light/Dark semantic themes and 4-language (zh-TW / zh-CN / en / ja) i18n.
 
 pub mod connections;
+pub mod elevation_view;
 pub mod floating_bar;
 pub mod format;
 pub mod history;
@@ -17,7 +18,6 @@ pub mod world_map;
 
 use crate::api::{DesktopEngine, GeoSnapshot, LiveUiFrame, APP_VERSION};
 use crate::control::SharedAppControl;
-use crate::enforce::relaunch_as_admin;
 use crate::geoip::{geoip_dir, normalize_ip};
 use crate::geoip_download::{
     load_geoip_settings, save_geoip_settings, DownloadPhase, GeoDownloadTask, GeoIpSettings,
@@ -25,12 +25,17 @@ use crate::geoip_download::{
 use crate::security::{threat_intel_dir, IntelUpdatePhase, RiskLevel, TrustAllowlist};
 use crate::storage::app_data_dir;
 use crate::tray::SystemTrayManager;
+use crate::public_ip::{PublicIpPhase, PublicIpTask};
+use crate::update_check::{
+    now_epoch_secs, UpdateCheckTask, UpdatePhase, UPDATE_REMINDER_SECS, RELEASES_LATEST_PAGE,
+};
 use crate::ui::connections::{ConnectionsUiAction, ConnectionsViewState};
 use crate::ui::floating_bar::register_floating_bar_viewport;
 use crate::ui::format::{
     configure_fonts, format_bytes, format_endpoint, format_rate, format_rate_compact,
     format_uptime, RateUnit,
 };
+use crate::ui::elevation_view::ElevationViewState;
 use crate::ui::history::HistoryViewState;
 use crate::ui::i18n::{tr, Language, Strings};
 use crate::ui::icons::{paint_icon, IconKind};
@@ -60,6 +65,7 @@ pub enum MainTab {
     Interfaces,
     History,
     Policy,
+    Elevation,
 }
 
 pub struct NetTrafiqApp {
@@ -75,10 +81,17 @@ pub struct NetTrafiqApp {
     interfaces_view: InterfacesViewState,
     history_view: HistoryViewState,
     policy_view: PolicyViewState,
+    elevation_view: ElevationViewState,
     show_about_modal: bool,
     show_downloads_modal: bool,
     show_origin_modal: bool,
     show_geoip_modal: bool,
+    show_update_modal: bool,
+    update_check: UpdateCheckTask,
+    /// True when the user explicitly opened the update UI (always show result).
+    update_check_manual: bool,
+    update_auto_started: bool,
+    public_ip: PublicIpTask,
     geo_downloader: GeoDownloadTask,
     geo_download_synced: bool,
     geoip_settings: GeoIpSettings,
@@ -131,24 +144,20 @@ impl NetTrafiqApp {
 
         let origin_now = cached_geo.origin.clone();
         let missing_geoip = !cached_geo.db_status.city_loaded;
+        let intel_st0 = engine.security.intel_status();
+        let missing_intel = intel_st0.ip_count == 0 && intel_st0.cidr_count == 0;
         let geo_downloader = GeoDownloadTask::new();
 
-        // Opt-in periodic auto-updates (strictly disabled by default -> zero outbound traffic unless enabled):
-        // 1) Monthly GeoIP check when local .mmdb is from an older month
-        if !missing_geoip
+        // Never silent-download. Opt-in flags only open the offline-DB reminder modal so the
+        // user can choose whether to fetch (zero outbound unless they click Download / Update).
+        let geo_due = !missing_geoip
             && geoip_settings.auto_update_geoip
-            && cached_geo.db_status.update_recommended
-        {
-            geo_downloader.start(Arc::clone(&engine.geoip), false, true);
-        }
-        // 2) Periodic Threat IP check when local blocklists are older than configured interval
-        if geoip_settings.auto_update_intel
+            && cached_geo.db_status.update_recommended;
+        let intel_due = geoip_settings.auto_update_intel
             && engine
                 .security
-                .needs_update(geoip_settings.intel_update_interval_days)
-        {
-            engine.security.start_update_feeds();
-        }
+                .needs_update(geoip_settings.intel_update_interval_days);
+        let prompt_offline = missing_geoip || missing_intel || geo_due || intel_due;
 
         apply_security_settings(&engine, &geoip_settings);
 
@@ -165,10 +174,16 @@ impl NetTrafiqApp {
             interfaces_view: InterfacesViewState::default(),
             history_view: HistoryViewState::default(),
             policy_view: PolicyViewState::default(),
+            elevation_view: ElevationViewState::default(),
             show_about_modal: false,
             show_downloads_modal: false,
             show_origin_modal: false,
-            show_geoip_modal: missing_geoip,
+            show_geoip_modal: prompt_offline,
+            show_update_modal: false,
+            update_check: UpdateCheckTask::new(),
+            update_check_manual: false,
+            update_auto_started: false,
+            public_ip: PublicIpTask::new(),
             geo_downloader,
             geo_download_synced: false,
             geoip_settings,
@@ -270,30 +285,35 @@ impl NetTrafiqApp {
         if ctx.wants_keyboard_input() {
             return;
         }
-        let (ctrl_1, ctrl_2, ctrl_3, ctrl_4, ctrl_5, ctrl_6, ctrl_h, ctrl_q) = ctx.input(|i| {
-            let m = i.modifiers.ctrl || i.modifiers.command;
-            (
-                m && i.key_pressed(egui::Key::Num1),
-                m && i.key_pressed(egui::Key::Num2),
-                m && i.key_pressed(egui::Key::Num3),
-                m && i.key_pressed(egui::Key::Num4),
-                m && i.key_pressed(egui::Key::Num5),
-                m && i.key_pressed(egui::Key::Num6),
-                m && i.key_pressed(egui::Key::H),
-                m && i.key_pressed(egui::Key::Q),
-            )
-        });
+        let (ctrl_1, ctrl_2, ctrl_3, ctrl_4, ctrl_5, ctrl_6, ctrl_7, ctrl_h, ctrl_q) =
+            ctx.input(|i| {
+                let m = i.modifiers.ctrl || i.modifiers.command;
+                (
+                    m && i.key_pressed(egui::Key::Num1),
+                    m && i.key_pressed(egui::Key::Num2),
+                    m && i.key_pressed(egui::Key::Num3),
+                    m && i.key_pressed(egui::Key::Num4),
+                    m && i.key_pressed(egui::Key::Num5),
+                    m && i.key_pressed(egui::Key::Num6),
+                    m && i.key_pressed(egui::Key::Num7),
+                    m && i.key_pressed(egui::Key::H),
+                    m && i.key_pressed(egui::Key::Q),
+                )
+            });
+        // Match sidebar top→bottom: Monitor then Defense.
         if ctrl_1 {
             self.active_tab = MainTab::Overview;
         } else if ctrl_2 {
             self.active_tab = MainTab::Connections;
         } else if ctrl_3 {
-            self.active_tab = MainTab::Security;
-        } else if ctrl_4 {
             self.active_tab = MainTab::Interfaces;
-        } else if ctrl_5 {
+        } else if ctrl_4 {
             self.active_tab = MainTab::History;
+        } else if ctrl_5 {
+            self.active_tab = MainTab::Elevation;
         } else if ctrl_6 {
+            self.active_tab = MainTab::Security;
+        } else if ctrl_7 {
             self.active_tab = MainTab::Policy;
         } else if ctrl_h && self.tray.is_some() {
             self.control.hide_main_window();
@@ -338,7 +358,7 @@ impl NetTrafiqApp {
                     let unit = self.control.rate_unit();
                     let summary = if let Some(snap) = &self.cached_frame.latest {
                         format!(
-                            "Host: {} ({}) | OS: {} | RX: {} | TX: {} | Connections: {}",
+                            "Hostname: {} ({}) | OS: {} | RX: {} | TX: {} | Connections: {}",
                             snap.hostname,
                             snap.primary_ip(),
                             snap.os_info,
@@ -403,10 +423,11 @@ impl NetTrafiqApp {
                 for (tab, label, key) in [
                     (MainTab::Overview, s.nav_overview, "Ctrl+1"),
                     (MainTab::Connections, s.nav_connections, "Ctrl+2"),
-                    (MainTab::Security, s.nav_security, "Ctrl+3"),
-                    (MainTab::Interfaces, s.nav_interfaces, "Ctrl+4"),
-                    (MainTab::History, s.nav_history, "Ctrl+5"),
-                    (MainTab::Policy, s.nav_policy, "Ctrl+6"),
+                    (MainTab::Interfaces, s.nav_interfaces, "Ctrl+3"),
+                    (MainTab::History, s.nav_history, "Ctrl+4"),
+                    (MainTab::Elevation, s.nav_elevation, "Ctrl+5"),
+                    (MainTab::Security, s.nav_security, "Ctrl+6"),
+                    (MainTab::Policy, s.nav_policy, "Ctrl+7"),
                 ] {
                     if ui
                         .selectable_label(self.active_tab == tab, format!("{label}    {key}"))
@@ -604,12 +625,8 @@ impl NetTrafiqApp {
                     ui.close_menu();
                 }
                 ui.separator();
-                if !self.control.engine.enforce.is_admin() && ui.button(s.menu_relaunch_admin).clicked()
-                {
-                    match relaunch_as_admin() {
-                        Ok(()) => self.control.quit_app(),
-                        Err(e) => self.set_toast(e),
-                    }
+                if ui.button(s.nav_elevation).clicked() {
+                    self.active_tab = MainTab::Elevation;
                     ui.close_menu();
                 }
                 ui.separator();
@@ -636,6 +653,10 @@ impl NetTrafiqApp {
             // Help
             ui.menu_button(s.menu_help, |ui| {
                 ui.set_min_width(240.0);
+                if ui.button(s.menu_check_update).clicked() {
+                    self.begin_update_check(true);
+                    ui.close_menu();
+                }
                 if ui.button(s.menu_downloads_info).clicked() {
                     self.show_downloads_modal = true;
                     ui.close_menu();
@@ -649,11 +670,60 @@ impl NetTrafiqApp {
         });
     }
 
+    fn begin_update_check(&mut self, manual: bool) {
+        self.update_check_manual = manual;
+        if manual {
+            self.show_update_modal = true;
+        }
+        self.update_check.start();
+        self.geoip_settings.last_app_update_check_epoch = Some(now_epoch_secs());
+        save_geoip_settings(&self.geoip_settings);
+    }
+
+    fn poll_update_check_ui(&mut self) {
+        if !self.update_auto_started {
+            self.update_auto_started = true;
+            if self.geoip_settings.check_app_updates {
+                let due = match self.geoip_settings.last_app_update_check_epoch {
+                    None => true,
+                    Some(ts) => now_epoch_secs().saturating_sub(ts) >= UPDATE_REMINDER_SECS,
+                };
+                if due {
+                    self.begin_update_check(false);
+                }
+            }
+        }
+
+        if self.update_check_manual || self.show_update_modal {
+            return;
+        }
+        let snap = self.update_check.snapshot();
+        if snap.phase == UpdatePhase::Available
+            && self
+                .geoip_settings
+                .dismissed_update_tag
+                .as_deref()
+                != Some(snap.latest.as_str())
+        {
+            self.show_update_modal = true;
+        }
+    }
+
+    fn open_release_page(&self, url: &str) {
+        let target = if url.trim().is_empty() {
+            RELEASES_LATEST_PAGE
+        } else {
+            url
+        };
+        let _ = Command::new("explorer.exe").arg(target).spawn();
+    }
+
     fn draw_modal_scrim(&self, ctx: &egui::Context, p: ThemePalette) {
         if !(self.show_about_modal
             || self.show_downloads_modal
             || self.show_origin_modal
-            || self.show_geoip_modal)
+            || self.show_geoip_modal
+            || self.show_update_modal)
         {
             return;
         }
@@ -679,7 +749,7 @@ impl NetTrafiqApp {
             .collapsible(false)
             .resizable(false)
             .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(490.0, 355.0))
+            .fixed_size(Vec2::new(490.0, 390.0))
             .show(ctx, |ui| {
                 aligned_row(ui, 26.0, |ui| {
                     ui.label(RichText::new(APP_NAME).strong().color(p.accent).size(20.0));
@@ -754,7 +824,7 @@ impl NetTrafiqApp {
                         .size(12.0),
                 );
                 ui.label(
-                    RichText::new("Ctrl+1~6 Switch Views  ·  Ctrl+H Hide to Tray  ·  Ctrl+Q Quit")
+                    RichText::new("Ctrl+1~7 Switch Views  ·  Ctrl+H Hide to Tray  ·  Ctrl+Q Quit")
                         .monospace()
                         .color(p.text_muted)
                         .size(11.0),
@@ -789,10 +859,24 @@ impl NetTrafiqApp {
                         .size(11.0),
                     );
                 });
+                ui.add_space(8.0);
+                if ui
+                    .checkbox(
+                        &mut self.geoip_settings.check_app_updates,
+                        s.update_auto_remind,
+                    )
+                    .changed()
+                {
+                    save_geoip_settings(&self.geoip_settings);
+                }
                 ui.add_space(10.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(s.btn_close).clicked() {
                         self.show_about_modal = false;
+                    }
+                    if ui.button(s.update_check_now).clicked() {
+                        self.show_about_modal = false;
+                        self.begin_update_check(true);
                     }
                     if ui.button(s.dl_info_title).clicked() {
                         self.show_about_modal = false;
@@ -802,6 +886,152 @@ impl NetTrafiqApp {
             });
         if !open {
             self.show_about_modal = false;
+        }
+    }
+
+    fn draw_update_modal(&mut self, ctx: &egui::Context, p: ThemePalette, s: &Strings) {
+        if !self.show_update_modal {
+            return;
+        }
+        let snap = self.update_check.snapshot();
+        let mut open = self.show_update_modal;
+        let checking = snap.phase == UpdatePhase::Checking;
+
+        let mut win = egui::Window::new(s.update_title)
+            .order(egui::Order::Foreground)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size(Vec2::new(460.0, 220.0));
+        if !checking {
+            win = win.open(&mut open);
+        }
+
+        win.show(ctx, |ui| {
+            aligned_row(ui, 26.0, |ui| {
+                ui.label(
+                    RichText::new(format!("v{APP_VERSION}"))
+                        .strong()
+                        .color(p.text_primary)
+                        .size(14.0),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    match snap.phase {
+                        UpdatePhase::Checking => {
+                            pill_badge_for(ui, s.update_checking, p.accent, p.mode);
+                        }
+                        UpdatePhase::Available => {
+                            pill_badge_for(ui, s.update_available, p.warning, p.mode);
+                        }
+                        UpdatePhase::UpToDate => {
+                            pill_badge_for(ui, s.update_up_to_date, p.success, p.mode);
+                        }
+                        UpdatePhase::Failed => {
+                            pill_badge_for(ui, s.update_failed, p.warning, p.mode);
+                        }
+                        UpdatePhase::Idle => {}
+                    }
+                });
+            });
+
+            ui.add_space(8.0);
+            match snap.phase {
+                UpdatePhase::Checking => {
+                    ui.label(
+                        RichText::new(s.update_checking)
+                            .color(p.text_secondary)
+                            .size(12.0),
+                    );
+                    ctx.request_repaint_after(Duration::from_millis(120));
+                }
+                UpdatePhase::Available => {
+                    ui.label(
+                        RichText::new(format!("{}  (v{} → v{})", s.update_available, snap.current, snap.latest))
+                            .strong()
+                            .color(p.text_primary)
+                            .size(13.0),
+                    );
+                    ui.label(
+                        RichText::new("GitHub Releases · Symbol1001/NetTrafiq")
+                            .color(p.text_muted)
+                            .size(11.0),
+                    );
+                }
+                UpdatePhase::UpToDate => {
+                    ui.label(
+                        RichText::new(format!("{} ({})", s.update_up_to_date, snap.message))
+                            .color(p.text_secondary)
+                            .size(12.5),
+                    );
+                }
+                UpdatePhase::Failed => {
+                    ui.label(
+                        RichText::new(format!("{}: {}", s.update_failed, snap.message))
+                            .color(p.warning)
+                            .size(12.0),
+                    );
+                }
+                UpdatePhase::Idle => {
+                    ui.label(
+                        RichText::new(s.update_check_now)
+                            .color(p.text_secondary)
+                            .size(12.0),
+                    );
+                }
+            }
+
+            ui.add_space(6.0);
+            if ui
+                .checkbox(
+                    &mut self.geoip_settings.check_app_updates,
+                    s.update_auto_remind,
+                )
+                .changed()
+            {
+                save_geoip_settings(&self.geoip_settings);
+            }
+
+            ui.add_space(12.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(!checking, egui::Button::new(s.btn_close))
+                    .clicked()
+                {
+                    if snap.phase == UpdatePhase::Available && !snap.latest.is_empty() {
+                        self.geoip_settings.dismissed_update_tag = Some(snap.latest.clone());
+                        save_geoip_settings(&self.geoip_settings);
+                    }
+                    self.show_update_modal = false;
+                    self.update_check.reset();
+                }
+                if snap.phase == UpdatePhase::Available || snap.phase == UpdatePhase::Failed {
+                    if ui.button(s.update_open_release).clicked() {
+                        if snap.phase == UpdatePhase::Available && !snap.latest.is_empty() {
+                            self.geoip_settings.dismissed_update_tag = Some(snap.latest.clone());
+                            save_geoip_settings(&self.geoip_settings);
+                        }
+                        self.open_release_page(&snap.html_url);
+                    }
+                }
+                if !checking
+                    && (snap.phase == UpdatePhase::Idle
+                        || snap.phase == UpdatePhase::Failed
+                        || snap.phase == UpdatePhase::UpToDate)
+                {
+                    if ui.button(s.update_check_now).clicked() {
+                        self.begin_update_check(true);
+                    }
+                }
+            });
+        });
+
+        if !open && !checking {
+            if snap.phase == UpdatePhase::Available && !snap.latest.is_empty() {
+                self.geoip_settings.dismissed_update_tag = Some(snap.latest.clone());
+                save_geoip_settings(&self.geoip_settings);
+            }
+            self.show_update_modal = false;
+            self.update_check.reset();
         }
     }
 
@@ -1492,26 +1722,21 @@ impl NetTrafiqApp {
     }
 
     fn sync_engine_state(&mut self) {
-        // Hourly periodic auto-update check (only runs when user explicitly opted in)
+        // Hourly opt-in reminder (opens modal only — never starts a silent download)
         if self.last_periodic_check.elapsed() >= Duration::from_secs(3600) {
             self.last_periodic_check = Instant::now();
-            if self.geoip_settings.auto_update_geoip
+            let geo_due = self.geoip_settings.auto_update_geoip
                 && self.cached_geo.db_status.city_loaded
                 && self.cached_geo.db_status.update_recommended
-                && !self.geo_downloader.is_running()
-            {
-                self.geo_download_synced = false;
-                self.geo_downloader
-                    .start(Arc::clone(&self.control.engine.geoip), false, true);
-            }
-            if self.geoip_settings.auto_update_intel
+                && !self.geo_downloader.is_running();
+            let intel_due = self.geoip_settings.auto_update_intel
                 && self
                     .control
                     .engine
                     .security
-                    .needs_update(self.geoip_settings.intel_update_interval_days)
-            {
-                self.control.engine.security.start_update_feeds();
+                    .needs_update(self.geoip_settings.intel_update_interval_days);
+            if (geo_due || intel_due) && !self.show_geoip_modal {
+                self.show_geoip_modal = true;
             }
         }
 
@@ -1675,12 +1900,19 @@ impl NetTrafiqApp {
             });
         });
 
-        // Row 2: Dedicated Host / IP / OS telemetry strip (always clean, Y-aligned, zero overlap at any width)
+        // Row 2: Hostname / LAN IP / Public IP / OS telemetry strip
         if let Some(snap) = &self.cached_frame.latest {
+            let pub_ip = self.public_ip.snapshot();
+            let checking = pub_ip.phase == PublicIpPhase::Checking;
             ui.add_space(4.0);
             aligned_row(ui, 20.0, |ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
-                ui.label(RichText::new("Host:").color(p.text_muted).strong().size(11.5));
+                ui.label(
+                    RichText::new(s.top_hostname)
+                        .color(p.text_muted)
+                        .strong()
+                        .size(11.5),
+                );
                 ui.label(
                     RichText::new(&snap.hostname)
                         .strong()
@@ -1688,7 +1920,12 @@ impl NetTrafiqApp {
                         .size(11.5),
                 );
                 ui.separator();
-                ui.label(RichText::new("IP:").color(p.text_muted).strong().size(11.5));
+                ui.label(
+                    RichText::new(s.top_ip)
+                        .color(p.text_muted)
+                        .strong()
+                        .size(11.5),
+                );
                 ui.label(
                     RichText::new(snap.primary_ip())
                         .monospace()
@@ -1696,7 +1933,46 @@ impl NetTrafiqApp {
                         .size(11.5),
                 );
                 ui.separator();
-                ui.label(RichText::new("OS:").color(p.text_muted).strong().size(11.5));
+                ui.label(
+                    RichText::new(s.top_internet_ip)
+                        .color(p.text_muted)
+                        .strong()
+                        .size(11.5),
+                );
+                let ip_col = match pub_ip.phase {
+                    PublicIpPhase::Ready => p.rx,
+                    PublicIpPhase::Failed => p.warning,
+                    _ => p.text_muted,
+                };
+                let ip_resp = ui.label(
+                    RichText::new(&pub_ip.ip)
+                        .monospace()
+                        .color(ip_col)
+                        .size(11.5),
+                );
+                if !pub_ip.message.is_empty() {
+                    ip_resp.on_hover_text(&pub_ip.message);
+                } else {
+                    ip_resp.on_hover_text(s.top_internet_ip_hint);
+                }
+                let probe_hover = if checking {
+                    s.top_internet_ip_updating
+                } else {
+                    s.top_internet_ip_hint
+                };
+                if draw_spinning_refresh_button(ui, checking, p.accent, probe_hover).clicked() {
+                    self.public_ip.start();
+                }
+                if checking {
+                    ctx.request_repaint_after(Duration::from_millis(120));
+                }
+                ui.separator();
+                ui.label(
+                    RichText::new(s.top_os)
+                        .color(p.text_muted)
+                        .strong()
+                        .size(11.5),
+                );
                 ui.add(
                     egui::Label::new(
                         RichText::new(&snap.os_info)
@@ -1811,7 +2087,15 @@ impl NetTrafiqApp {
         );
         ui.add_space(4.0);
 
+        let elev_urgent = !self.control.engine.enforce.is_admin();
         for (tab, icon, label, badge, urgent) in [
+            (
+                MainTab::Elevation,
+                IconKind::Key,
+                s.nav_elevation,
+                None,
+                elev_urgent,
+            ),
             (
                 MainTab::Security,
                 IconKind::Shield,
@@ -1853,7 +2137,7 @@ impl NetTrafiqApp {
             } else if geo_update || intel_stale {
                 (IconKind::Refresh, p.warning, s.map_update_avail)
             } else {
-                (IconKind::Folder, p.success, "Offline DB Ready")
+                (IconKind::Folder, p.success, s.sidebar_offline_ready)
             };
 
             if draw_icon_pill_button(ui, db_icon, db_label, false, db_col, p).clicked() {
@@ -1863,11 +2147,13 @@ impl NetTrafiqApp {
             ui.add_space(4.0);
             let is_admin = self.control.engine.enforce.is_admin();
             let (adm_col, adm_txt) = if is_admin {
-                (p.success, "Admin · Active FW")
+                (p.success, s.sidebar_admin_active)
             } else {
-                (p.text_muted, "Standard User")
+                (p.warning, s.sidebar_standard_user)
             };
-            pill_badge_for(ui, adm_txt, adm_col, p.mode);
+            if draw_icon_pill_button(ui, IconKind::Key, adm_txt, false, adm_col, p).clicked() {
+                self.active_tab = MainTab::Elevation;
+            }
             ui.add_space(6.0);
             ui.separator();
         });
@@ -2422,11 +2708,11 @@ impl eframe::App for NetTrafiqApp {
                                 p,
                                 s,
                             ) {
-                                Some(SecurityUiAction::RequestQuitForElevation) => {
-                                    self.control.quit_app();
-                                }
                                 Some(SecurityUiAction::OpenOfflineDownloads) => {
                                     self.open_offline_downloads_modal();
+                                }
+                                Some(SecurityUiAction::OpenElevation) => {
+                                    self.active_tab = MainTab::Elevation;
                                 }
                                 None => {}
                             }
@@ -2445,25 +2731,29 @@ impl eframe::App for NetTrafiqApp {
                             self.history_view.show(ui, &self.control.engine, p, s);
                         }
                         MainTab::Policy => {
-                            let quit_for_admin = self.policy_view.show(
+                            self.policy_view.show(
                                 ui,
                                 &self.control.engine,
                                 &self.cached_frame.alerts,
                                 p,
                                 s,
                             );
-                            if quit_for_admin {
+                        }
+                        MainTab::Elevation => {
+                            if self.elevation_view.show(ui, &self.control.engine, p, s) {
                                 self.control.quit_app();
                             }
                         }
                     }
                 });
 
+            self.poll_update_check_ui();
             self.draw_modal_scrim(ctx, p);
             self.draw_about_modal(ctx, p, s);
             self.draw_downloads_modal(ctx, p, s);
             self.draw_origin_modal(ctx, p, s);
             self.draw_geoip_modal(ctx, p, s);
+            self.draw_update_modal(ctx, p, s);
 
             let delay = if self.active_tab == MainTab::Overview && !self.control.is_paused() {
                 Duration::from_millis(33)
@@ -2585,6 +2875,71 @@ fn draw_sidebar_nav_item(
     }
 
     resp.clicked()
+}
+
+/// Compact spinning refresh control for opt-in Public IP probe (6pt glyph).
+fn draw_spinning_refresh_button(
+    ui: &mut egui::Ui,
+    spinning: bool,
+    accent: Color32,
+    hover: &str,
+) -> egui::Response {
+    let size = Vec2::splat(6.0);
+    let sense = if spinning {
+        egui::Sense::hover()
+    } else {
+        egui::Sense::click()
+    };
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let hovered = resp.hovered();
+    let col = if spinning {
+        accent
+    } else if hovered {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        accent
+    } else {
+        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 180)
+    };
+
+    let center = rect.center();
+    let r = (rect.width().min(rect.height()) * 0.42).max(2.0);
+    let painter = ui.painter();
+    let angle = if spinning {
+        (ui.input(|i| i.time) as f32) * 6.0
+    } else {
+        0.0
+    };
+    let (sa, ca) = angle.sin_cos();
+    // Arc-ish refresh glyph: circle segment + arrow head, rotated while probing.
+    let mut pts = Vec::with_capacity(10);
+    for i in 0..=8 {
+        let t = -0.9 + (i as f32 / 8.0) * 4.6;
+        let x = t.cos() * r;
+        let y = t.sin() * r;
+        pts.push(Pos2::new(
+            center.x + ca * x - sa * y,
+            center.y + sa * x + ca * y,
+        ));
+    }
+    painter.add(egui::Shape::line(pts, Stroke::new(1.0_f32, col)));
+    let arrow_tip = Pos2::new(
+        center.x + ca * (r * 0.15) - sa * (-r * 0.55),
+        center.y + sa * (r * 0.15) + ca * (-r * 0.55),
+    );
+    let a = Pos2::new(
+        center.x + ca * (r * 0.55) - sa * (-r * 0.15),
+        center.y + sa * (r * 0.55) + ca * (-r * 0.15),
+    );
+    let b = Pos2::new(
+        center.x + ca * (-r * 0.05) - sa * (-r * 0.85),
+        center.y + sa * (-r * 0.05) + ca * (-r * 0.85),
+    );
+    painter.add(egui::Shape::line(
+        vec![a, arrow_tip, b],
+        Stroke::new(1.0_f32, col),
+    ));
+
+    resp.on_hover_text(hover)
 }
 
 /// Compact pill button with a crisp vector icon + text label for the top bar and sidebar footer.

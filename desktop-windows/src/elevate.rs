@@ -138,6 +138,8 @@ fn execute_command(cmd: ElevateCommand) -> Result<String, String> {
             Ok("all NetTrafiq_* firewall rules cleared".into())
         }
         ElevateCommand::SyncDenyRules { rules } => {
+            // Best-effort: still write rules if turning the profile on fails.
+            let fw = crate::enforce::ensure_windows_firewall_on();
             crate::enforce::clear_all_nettrafiq_firewall_rules();
             let mut n = 0usize;
             for r in rules {
@@ -146,7 +148,10 @@ fn execute_command(cmd: ElevateCommand) -> Result<String, String> {
                     n += 1;
                 }
             }
-            Ok(format!("synced {n} deny rule(s)"))
+            match fw {
+                Ok(()) => Ok(format!("synced {n} deny rule(s); Windows Firewall on")),
+                Err(e) => Ok(format!("synced {n} deny rule(s); firewall warn: {e}")),
+            }
         }
     }
 }

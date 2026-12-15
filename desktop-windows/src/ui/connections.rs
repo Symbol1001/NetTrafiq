@@ -639,7 +639,11 @@ impl ConnectionsViewState {
                                 .truncate(),
                             )
                             .on_hover_text(if c.traffic_measured {
-                                "IPv4 TCP EStats"
+                                if c.proto.eq_ignore_ascii_case("TCP6") {
+                                    "IPv6 TCP EStats"
+                                } else {
+                                    "IPv4 TCP EStats"
+                                }
                             } else {
                                 s.flow_unmeasured_hint
                             });

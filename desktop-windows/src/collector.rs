@@ -72,8 +72,8 @@ pub struct ConnectionInfo {
     pub tx_bytes: u64,
     pub rx_rate: f64,
     pub tx_rate: f64,
-    /// True when per-connection byte counters were measured (IPv4 TCP EStats).
-    /// UDP / IPv6 / Listen sockets stay false and should display as unmeasured.
+    /// True when per-connection byte counters were measured (IPv4/IPv6 TCP EStats).
+    /// UDP / Listen sockets stay false and should display as unmeasured.
     #[serde(default)]
     pub traffic_measured: bool,
     /// Parent process exe name from Toolhelp32 (best-effort; empty when unknown).
@@ -133,7 +133,7 @@ impl ConnectionInfo {
     }
 }
 
-/// Per-application traffic rollup derived from measured TCP EStats connections.
+/// Per-application traffic rollup derived from measured IPv4/IPv6 TCP EStats connections.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppTrafficSummary {
     pub process_name: String,
@@ -605,9 +605,10 @@ mod win_native {
     };
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         FreeMibTable, GetAdaptersAddresses, GetExtendedTcpTable, GetExtendedUdpTable, GetIfTable2,
-        GetPerTcpConnectionEStats, SetPerTcpConnectionEStats, GAA_FLAG_SKIP_ANYCAST,
-        GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH, MIB_IF_ROW2,
-        MIB_IF_TABLE2, MIB_IF_TYPE_LOOPBACK, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
+        GetPerTcp6ConnectionEStats, GetPerTcpConnectionEStats, SetPerTcp6ConnectionEStats,
+        SetPerTcpConnectionEStats, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER,
+        GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH, MIB_IF_ROW2, MIB_IF_TABLE2,
+        MIB_IF_TYPE_LOOPBACK, MIB_TCP6ROW, MIB_TCP6ROW_OWNER_PID, MIB_TCP6TABLE_OWNER_PID,
         MIB_TCPROW_LH, MIB_TCPROW_LH_0, MIB_TCPROW_OWNER_PID, MIB_TCPTABLE_OWNER_PID,
         MIB_UDP6ROW_OWNER_PID, MIB_UDP6TABLE_OWNER_PID, MIB_UDPROW_OWNER_PID, MIB_UDPTABLE_OWNER_PID,
         TCP_ESTATS_DATA_ROD_v0, TCP_ESTATS_DATA_RW_v0, TCP_TABLE_OWNER_PID_ALL,
@@ -618,7 +619,7 @@ mod win_native {
         IfOperStatusTesting, IfOperStatusUp, IF_OPER_STATUS,
     };
     use windows_sys::Win32::Networking::WinSock::{
-        AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
+        AF_INET, AF_INET6, AF_UNSPEC, IN6_ADDR, IN6_ADDR_0, SOCKADDR, SOCKADDR_IN, SOCKADDR_IN6,
     };
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
@@ -640,22 +641,35 @@ mod win_native {
         remote_port: u16,
     }
 
-    /// Tracks IPv4 TCP per-connection byte counters via Win32 EStats
-    /// (`SetPerTcpConnectionEStats` + `GetPerTcpConnectionEStats`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub(super) struct Tcp6Key {
+        local_addr: [u8; 16],
+        local_scope: u32,
+        local_port: u16,
+        remote_addr: [u8; 16],
+        remote_scope: u32,
+        remote_port: u16,
+    }
+
+    /// Tracks IPv4/IPv6 TCP per-connection byte counters via Win32 EStats.
     pub struct TcpEstatsTracker {
-        enabled: HashMap<Tcp4Key, bool>,
-        prev_bytes: HashMap<Tcp4Key, (u64, u64)>,
+        enabled4: HashMap<Tcp4Key, bool>,
+        prev4: HashMap<Tcp4Key, (u64, u64)>,
+        enabled6: HashMap<Tcp6Key, bool>,
+        prev6: HashMap<Tcp6Key, (u64, u64)>,
     }
 
     impl TcpEstatsTracker {
         pub fn new() -> Self {
             Self {
-                enabled: HashMap::new(),
-                prev_bytes: HashMap::new(),
+                enabled4: HashMap::new(),
+                prev4: HashMap::new(),
+                enabled6: HashMap::new(),
+                prev6: HashMap::new(),
             }
         }
 
-        fn make_row(key: Tcp4Key, state: u32) -> MIB_TCPROW_LH {
+        fn make_row4(key: Tcp4Key, state: u32) -> MIB_TCPROW_LH {
             MIB_TCPROW_LH {
                 Anonymous: MIB_TCPROW_LH_0 { State: state as i32 },
                 dwLocalAddr: key.local_addr,
@@ -665,11 +679,50 @@ mod win_native {
             }
         }
 
-        fn ensure_enabled(&mut self, key: Tcp4Key, state: u32) {
-            if self.enabled.get(&key).copied().unwrap_or(false) {
+        fn make_row6(key: Tcp6Key, state: u32) -> MIB_TCP6ROW {
+            MIB_TCP6ROW {
+                State: state as i32,
+                LocalAddr: IN6_ADDR {
+                    u: IN6_ADDR_0 {
+                        Byte: key.local_addr,
+                    },
+                },
+                dwLocalScopeId: key.local_scope,
+                dwLocalPort: u32::from(key.local_port.to_be()),
+                RemoteAddr: IN6_ADDR {
+                    u: IN6_ADDR_0 {
+                        Byte: key.remote_addr,
+                    },
+                },
+                dwRemoteScopeId: key.remote_scope,
+                dwRemotePort: u32::from(key.remote_port.to_be()),
+            }
+        }
+
+        fn rates_from_prev(
+            prev: Option<&(u64, u64)>,
+            rx: u64,
+            tx: u64,
+            dt: f64,
+        ) -> (f64, f64) {
+            if let Some((prev_rx, prev_tx)) = prev {
+                let drx = rx.saturating_sub(*prev_rx);
+                let dtx = tx.saturating_sub(*prev_tx);
+                if dt > 0.0 {
+                    (drx as f64 / dt, dtx as f64 / dt)
+                } else {
+                    (0.0, 0.0)
+                }
+            } else {
+                (0.0, 0.0)
+            }
+        }
+
+        fn ensure_enabled4(&mut self, key: Tcp4Key, state: u32) {
+            if self.enabled4.get(&key).copied().unwrap_or(false) {
                 return;
             }
-            let row = Self::make_row(key, state);
+            let row = Self::make_row4(key, state);
             let rw = TCP_ESTATS_DATA_RW_v0 {
                 EnableCollection: true,
             };
@@ -685,22 +738,45 @@ mod win_native {
             };
             // ERROR_NOT_FOUND / access issues are fine — leave unmeasured.
             if status == 0 {
-                self.enabled.insert(key, true);
+                self.enabled4.insert(key, true);
             }
         }
 
-        /// Returns (rx_bytes, tx_bytes, rx_rate, tx_rate) when measurement is available.
+        fn ensure_enabled6(&mut self, key: Tcp6Key, state: u32) {
+            if self.enabled6.get(&key).copied().unwrap_or(false) {
+                return;
+            }
+            let row = Self::make_row6(key, state);
+            let rw = TCP_ESTATS_DATA_RW_v0 {
+                EnableCollection: true,
+            };
+            let status = unsafe {
+                SetPerTcp6ConnectionEStats(
+                    &row,
+                    TcpConnectionEstatsData,
+                    (&rw as *const TCP_ESTATS_DATA_RW_v0).cast::<u8>(),
+                    0,
+                    std::mem::size_of::<TCP_ESTATS_DATA_RW_v0>() as u32,
+                    0,
+                )
+            };
+            if status == 0 {
+                self.enabled6.insert(key, true);
+            }
+        }
+
+        /// Returns (rx_bytes, tx_bytes, rx_rate, tx_rate) when IPv4 measurement is available.
         pub fn sample(
             &mut self,
             key: Tcp4Key,
             state: u32,
             dt: f64,
         ) -> Option<(u64, u64, f64, f64)> {
-            self.ensure_enabled(key, state);
-            if !self.enabled.get(&key).copied().unwrap_or(false) {
+            self.ensure_enabled4(key, state);
+            if !self.enabled4.get(&key).copied().unwrap_or(false) {
                 return None;
             }
-            let row = Self::make_row(key, state);
+            let row = Self::make_row4(key, state);
             let mut rod = TCP_ESTATS_DATA_ROD_v0::default();
             let status = unsafe {
                 GetPerTcpConnectionEStats(
@@ -722,24 +798,58 @@ mod win_native {
             }
             let rx = rod.DataBytesIn;
             let tx = rod.DataBytesOut;
-            let (rx_rate, tx_rate) = if let Some((prev_rx, prev_tx)) = self.prev_bytes.get(&key) {
-                let drx = rx.saturating_sub(*prev_rx);
-                let dtx = tx.saturating_sub(*prev_tx);
-                if dt > 0.0 {
-                    (drx as f64 / dt, dtx as f64 / dt)
-                } else {
-                    (0.0, 0.0)
-                }
-            } else {
-                (0.0, 0.0)
-            };
-            self.prev_bytes.insert(key, (rx, tx));
+            let (rx_rate, tx_rate) = Self::rates_from_prev(self.prev4.get(&key), rx, tx, dt);
+            self.prev4.insert(key, (rx, tx));
             Some((rx, tx, rx_rate, tx_rate))
         }
 
-        pub fn retain_active(&mut self, active: &std::collections::HashSet<Tcp4Key>) {
-            self.enabled.retain(|k, _| active.contains(k));
-            self.prev_bytes.retain(|k, _| active.contains(k));
+        /// Returns (rx_bytes, tx_bytes, rx_rate, tx_rate) when IPv6 measurement is available.
+        pub fn sample6(
+            &mut self,
+            key: Tcp6Key,
+            state: u32,
+            dt: f64,
+        ) -> Option<(u64, u64, f64, f64)> {
+            self.ensure_enabled6(key, state);
+            if !self.enabled6.get(&key).copied().unwrap_or(false) {
+                return None;
+            }
+            let row = Self::make_row6(key, state);
+            let mut rod = TCP_ESTATS_DATA_ROD_v0::default();
+            let status = unsafe {
+                GetPerTcp6ConnectionEStats(
+                    &row,
+                    TcpConnectionEstatsData,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    (&mut rod as *mut TCP_ESTATS_DATA_ROD_v0).cast::<u8>(),
+                    0,
+                    std::mem::size_of::<TCP_ESTATS_DATA_ROD_v0>() as u32,
+                )
+            };
+            if status != 0 {
+                return None;
+            }
+            let rx = rod.DataBytesIn;
+            let tx = rod.DataBytesOut;
+            let (rx_rate, tx_rate) = Self::rates_from_prev(self.prev6.get(&key), rx, tx, dt);
+            self.prev6.insert(key, (rx, tx));
+            Some((rx, tx, rx_rate, tx_rate))
+        }
+
+        pub fn retain_active(
+            &mut self,
+            active4: &std::collections::HashSet<Tcp4Key>,
+            active6: &std::collections::HashSet<Tcp6Key>,
+        ) {
+            self.enabled4.retain(|k, _| active4.contains(k));
+            self.prev4.retain(|k, _| active4.contains(k));
+            self.enabled6.retain(|k, _| active6.contains(k));
+            self.prev6.retain(|k, _| active6.contains(k));
         }
     }
 
@@ -1251,6 +1361,7 @@ mod win_native {
         let mut toolhelp_fallback: Option<HashMap<u32, (String, u32)>> =
             Some(ProcessResolver::snapshot_toolhelp());
         let mut active_tcp4: std::collections::HashSet<Tcp4Key> = std::collections::HashSet::new();
+        let mut active_tcp6: std::collections::HashSet<Tcp6Key> = std::collections::HashSet::new();
 
         // 1. TCP IPv4 (+ optional per-connection EStats byte counters)
         if let Some(buf) = fetch_tcp_table(AF_INET) {
@@ -1319,9 +1430,7 @@ mod win_native {
                 }
             }
         }
-        estats.retain_active(&active_tcp4);
-
-        // 2. TCP IPv6
+        // 2. TCP IPv6 (+ optional per-connection EStats byte counters)
         if let Some(buf) = fetch_tcp_table(AF_INET6) {
             if buf.len() >= std::mem::size_of::<u32>() {
                 let table = buf.as_ptr() as *const MIB_TCP6TABLE_OWNER_PID;
@@ -1353,24 +1462,45 @@ mod win_native {
                             .as_ref()
                             .map(|m| ProcessResolver::parent_name(pid, m))
                             .unwrap_or_default();
-                        conns.push(
-                            ConnectionInfo::new(
-                                "TCP6",
-                                status,
-                                laddr,
-                                lport,
-                                raddr,
-                                rport,
-                                Some(pid),
-                                proc_name,
-                            )
-                            .with_app_path(app_path)
-                            .with_parent(parent),
-                        );
+                        let mut info = ConnectionInfo::new(
+                            "TCP6",
+                            status.clone(),
+                            laddr,
+                            lport,
+                            raddr,
+                            rport,
+                            Some(pid),
+                            proc_name,
+                        )
+                        .with_app_path(app_path)
+                        .with_parent(parent);
+
+                        // EStats is meaningful for non-LISTEN IPv6 TCP sockets.
+                        if status != "LISTEN" {
+                            if let (Some(lp), Some(rp)) = (lport, rport) {
+                                let key = Tcp6Key {
+                                    local_addr: row.ucLocalAddr,
+                                    local_scope: row.dwLocalScopeId,
+                                    local_port: lp,
+                                    remote_addr: row.ucRemoteAddr,
+                                    remote_scope: row.dwRemoteScopeId,
+                                    remote_port: rp,
+                                };
+                                active_tcp6.insert(key);
+                                if let Some((rx, tx, rx_rate, tx_rate)) =
+                                    estats.sample6(key, row.dwState, dt)
+                                {
+                                    info = info.with_traffic(rx, tx, rx_rate, tx_rate);
+                                }
+                            }
+                        }
+                        conns.push(info);
                     }
                 }
             }
         }
+
+        estats.retain_active(&active_tcp4, &active_tcp6);
 
         // 3. UDP IPv4
         if let Some(buf) = fetch_udp_table(AF_INET) {

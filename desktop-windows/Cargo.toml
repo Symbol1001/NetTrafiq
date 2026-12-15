@@ -1,6 +1,6 @@
 [package]
 name = "nettrafiq-windows"
-version = "0.6.1"
+version = "0.6.2"
 description = "NetTrafiq — Real-Time Network Visibility & Control (Native Windows GPU App, pure Rust + Win32 + egui)"
 authors = ["NetTrafiq"]
 edition = "2021"

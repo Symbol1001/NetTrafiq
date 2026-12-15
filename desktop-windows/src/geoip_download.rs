@@ -1,7 +1,8 @@
-//! On-demand (and opt-in monthly auto) offline GeoIP (`.mmdb`) downloader using Windows WinHTTP + `flate2`.
+//! On-demand offline GeoIP (`.mmdb`) downloader using Windows WinHTTP + `flate2`.
 //!
-//! Default behavior is 100% zero outbound traffic. Auto-update on new month only runs if the
-//! user explicitly enables `auto_update_geoip` in `%LOCALAPPDATA%\NetTrafiq\settings.json`.
+//! Default behavior is 100% zero outbound traffic. Opt-in `auto_update_geoip` /
+//! `auto_update_intel` only open the offline-DB reminder modal when due — downloads
+//! never start until the user clicks Download / Update.
 
 use crate::geoip::{geoip_dir, GeoIpResolver};
 use crate::security::DetectionConfig;
@@ -28,10 +29,10 @@ fn default_true() -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GeoIpSettings {
-    /// Opt-in: check & update DB-IP Lite automatically on startup / periodically when local `.mmdb` is from an older month.
+    /// Opt-in: when local `.mmdb` is from an older month, open the offline-DB reminder (no silent download).
     #[serde(default)]
     pub auto_update_geoip: bool,
-    /// Opt-in: periodically auto-update offline C2 / Threat IP blocklists (Feodo / Spamhaus / Emerging Threats).
+    /// Opt-in: when Threat IP feeds are due, open the offline-DB reminder (no silent download).
     #[serde(default)]
     pub auto_update_intel: bool,
     /// Periodic check interval in days for Threat IP auto-update (1, 3, or 7 days).
@@ -58,6 +59,15 @@ pub struct GeoIpSettings {
     /// Trusted remote IPs (Live Risk noise reduction).
     #[serde(default)]
     pub trusted_ips: Vec<String>,
+    /// Opt-in: periodically remind to check GitHub Releases for app updates (default off).
+    #[serde(default)]
+    pub check_app_updates: bool,
+    /// Last successful/attempted app update check (unix epoch seconds).
+    #[serde(default)]
+    pub last_app_update_check_epoch: Option<u64>,
+    /// Last release tag the user dismissed / was shown (avoid re-prompting the same tag).
+    #[serde(default)]
+    pub dismissed_update_tag: Option<String>,
 }
 
 impl Default for GeoIpSettings {
@@ -73,6 +83,9 @@ impl Default for GeoIpSettings {
             detection: DetectionConfig::default(),
             trusted_apps: Vec::new(),
             trusted_ips: Vec::new(),
+            check_app_updates: false,
+            last_app_update_check_epoch: None,
+            dismissed_update_tag: None,
         }
     }
 }

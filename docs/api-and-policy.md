@@ -40,6 +40,6 @@ Windows 桌面版（`desktop-windows`）本機 API 僅監聽 `127.0.0.1:8765`（
 }
 ```
 
-- 預設 Enforcement 為 **fail-open（record-only）**；`NETTRAFIQ_ENFORCE=1` 或以系統管理員啟用主動防火牆時，同步 `Deny` 規則至 Windows Defender Firewall（前綴 `NetTrafiq_`）。
+- **Windows** 預設連動 Defender：啟用中的 `Deny` 規則同步為 `NetTrafiq_*`（管理員進程可寫入；非管理員可走 UAC 同步）。除錯可設 `NETTRAFIQ_ENFORCE=0` 關閉連動。結束程式時清除 `NetTrafiq_*`。
 - `app_path` 比對不分大小寫；可一鍵建立規則、`SetTcpEntry` 中斷 TCP、或終止程序。
 - 即時連線「追蹤」切入監看模式單一應用（`watch.db`）。

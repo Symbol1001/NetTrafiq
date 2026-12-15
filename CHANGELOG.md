@@ -2,6 +2,19 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.6.2] — 2026-12-15
+
+### Windows (`desktop-windows`)
+
+- **Check for updates**: Help / About can query GitHub Releases; notify and open the Release page (no auto-download; default stays offline).
+- **Optional reminder**: settings toggle for periodic update checks (default off).
+- **Elevation hub** (Security & Control): single place for admin features (TCP EStats, firewall, kill TCP / terminate) — relaunch as Administrator or sync Deny rules to Defender via one-shot UAC.
+- **IPv6 TCP traffic**: non-LISTEN IPv6 TCP metered with `GetPerTcp6ConnectionEStats` (parity with IPv4 EStats).
+- **Offline databases**: missing/stale GeoIP or threat intel only opens a reminder modal — no silent downloads; Security Watch uses the sidebar Offline-DB entry.
+- **Top bar**: `Hostname` / `LAN IP` / `Public IP` (default `-`; click the 6pt spinning glyph to probe — no automatic outbound).
+- **Firewall policy**: Windows links to Defender by default; Deny → `NetTrafiq_*` (app path + remote IP/CIDR). Policy page shows link / OS-firewall status only (no “enable active blocking” checkbox). Admin start checks and tries to turn the OS firewall on. Opt out with `NETTRAFIQ_ENFORCE=0`.
+- **Icon**: radar / globe + traffic waveform refresh; legacy dual-waveform kept under `assets/legacy` and `icons/legacy`.
+
 ## [0.6.1] — 2026-12-15
 
 ### Windows (`desktop-windows`)

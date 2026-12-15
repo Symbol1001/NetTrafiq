@@ -2,13 +2,11 @@
 
 use crate::api::{DesktopEngine, GeoSnapshot};
 use crate::collector::ConnectionInfo;
-use crate::enforce::{kill_tcp_connection, relaunch_as_admin, terminate_process};
+use crate::enforce::{kill_tcp_connection, terminate_process};
 use crate::geoip::normalize_ip;
 use crate::geoip_download::{load_geoip_settings, save_geoip_settings};
 use crate::integrity::short_hash;
-use crate::security::{
-    threat_intel_dir, IntelUpdatePhase, RiskLevel, SignatureStatus, TrustAllowlist,
-};
+use crate::security::{IntelUpdatePhase, RiskLevel, SignatureStatus, TrustAllowlist};
 use crate::storage::app_data_dir;
 use crate::ui::format::{format_endpoint, format_uptime};
 use crate::ui::i18n::Strings;
@@ -112,8 +110,8 @@ impl Default for SecurityViewState {
 }
 
 pub enum SecurityUiAction {
-    RequestQuitForElevation,
     OpenOfflineDownloads,
+    OpenElevation,
 }
 
 impl SecurityViewState {
@@ -394,14 +392,6 @@ impl SecurityViewState {
                     ui.label(RichText::new(&intel_upd.message).color(p.accent).size(11.5));
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(120));
-                } else if ui.button(s.sec_intel_update).clicked() {
-                    ui_action = Some(SecurityUiAction::OpenOfflineDownloads);
-                }
-
-                if ui.button(s.sec_intel_folder).clicked() {
-                    let dir = threat_intel_dir();
-                    let _ = std::fs::create_dir_all(&dir);
-                    let _ = Command::new("explorer.exe").arg(&dir).spawn();
                 }
 
                 ui.separator();
@@ -421,13 +411,11 @@ impl SecurityViewState {
                 } else {
                     pill_badge_for(ui, s.sec_non_admin, p.warning, p.mode);
                     if ui
-                        .button(RichText::new(s.sec_relaunch_admin).color(p.accent))
+                        .small_button(RichText::new(s.elev_goto).color(p.accent))
+                        .on_hover_text(s.elev_goto_hint)
                         .clicked()
                     {
-                        match relaunch_as_admin() {
-                            Ok(()) => ui_action = Some(SecurityUiAction::RequestQuitForElevation),
-                            Err(e) => self.toast(e, true),
-                        }
+                        ui_action = Some(SecurityUiAction::OpenElevation);
                     }
                 }
 

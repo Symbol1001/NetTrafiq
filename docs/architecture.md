@@ -16,7 +16,7 @@
 | **系統匣與桌面整合** | 純 Rust GPU App Shell、系統選單列、可選懸浮網速條、System Tray、Win32 單實例 |
 | **離線安全與地理資料** | 離線 GeoIP + C2 威脅 IP；`WinVerifyTrust`；即時風險 Tracking Log + 監看模式（`watch.db`） |
 | **發行格式** | 可攜式 `NetTrafiq.exe` / `.zip`（可選 `install.ps1`／`uninstall.ps1`） |
-| **防火牆主動執行層** | Windows Defender Firewall（`NetTrafiq_*`）+ `SetTcpEntry` |
+| **防火牆執行層** | 預設連動 Windows Defender Firewall（`Deny` → `NetTrafiq_*`；`NETTRAFIQ_ENFORCE=0` 可關）+ `SetTcpEntry` |
 
 ## 模組邊界（`desktop-windows/src`）
 

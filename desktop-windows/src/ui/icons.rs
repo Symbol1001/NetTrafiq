@@ -19,6 +19,8 @@ pub enum IconKind {
     Refresh,
     Folder,
     Alert,
+    /// Privilege / elevation (key silhouette).
+    Key,
 }
 
 /// Paint a crisp vector icon centered inside `rect` with consistent stroke width.
@@ -212,6 +214,30 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, kind: IconKind, color: Co
                 stroke,
             );
             painter.circle_filled(Pos2::new(c.x, c.y + r * 0.5), 1.2, color);
+        }
+        IconKind::Key => {
+            painter.circle_stroke(Pos2::new(c.x - r * 0.35, c.y), r * 0.42, stroke);
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.05, c.y),
+                    Pos2::new(c.x + r * 0.9, c.y),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.55, c.y),
+                    Pos2::new(c.x + r * 0.55, c.y + r * 0.4),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    Pos2::new(c.x + r * 0.78, c.y),
+                    Pos2::new(c.x + r * 0.78, c.y + r * 0.28),
+                ],
+                stroke,
+            );
         }
     }
 }

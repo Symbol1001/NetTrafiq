@@ -9,11 +9,13 @@ pub mod geoip;
 pub mod geoip_download;
 pub mod integrity;
 pub mod policy;
+pub mod public_ip;
 pub mod security;
 pub mod single_instance;
 pub mod storage;
 pub mod tray;
 pub mod ui;
+pub mod update_check;
 pub mod watch;
 
 use api::DesktopEngine;

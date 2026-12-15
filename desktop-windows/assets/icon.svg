@@ -4,19 +4,49 @@
       <stop offset="0%" stop-color="#13223b"/>
       <stop offset="100%" stop-color="#080d1a"/>
     </linearGradient>
-    <linearGradient id="rx" x1="0" y1="0" x2="1" y2="0">
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#38bdf8"/>
       <stop offset="100%" stop-color="#22d3ee"/>
     </linearGradient>
-    <linearGradient id="tx" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#f472b6"/>
-      <stop offset="100%" stop-color="#c084fc"/>
+    <linearGradient id="beam" x1="0" y1="0.5" x2="1" y2="0.5">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0"/>
+      <stop offset="35%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#67e8f9"/>
     </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="48%" r="42%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28"/>
+      <stop offset="70%" stop-color="#38bdf8" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
   </defs>
+
+  <!-- App tile -->
   <rect width="512" height="512" rx="116" fill="url(#bg)"/>
-  <rect x="20" y="20" width="472" height="472" rx="96" fill="none" stroke="rgba(56,189,248,0.32)" stroke-width="10"/>
-  <path d="M64 252 H148 L194 124 L254 344 L310 180 L356 252 H448"
-        fill="none" stroke="url(#rx)" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
-  <path d="M64 294 H164 L212 374 L274 236 L326 338 L368 294 H448"
-        fill="none" stroke="url(#tx)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+  <rect x="20" y="20" width="472" height="472" rx="96" fill="none" stroke="rgba(56,189,248,0.30)" stroke-width="10"/>
+  <circle cx="256" cy="248" r="168" fill="url(#glow)"/>
+
+  <!-- Radar rings -->
+  <circle cx="256" cy="248" r="148" fill="none" stroke="url(#ring)" stroke-width="10" opacity="0.55"/>
+  <circle cx="256" cy="248" r="102" fill="none" stroke="#38bdf8" stroke-width="7" opacity="0.38"/>
+  <circle cx="256" cy="248" r="56" fill="none" stroke="#22d3ee" stroke-width="6" opacity="0.45"/>
+
+  <!-- Meridian / globe cue -->
+  <ellipse cx="256" cy="248" rx="58" ry="148" fill="none" stroke="rgba(103,232,249,0.35)" stroke-width="6"/>
+  <path d="M108 248 H404" fill="none" stroke="rgba(56,189,248,0.28)" stroke-width="5"/>
+
+  <!-- Sweep wedge (soft) -->
+  <path d="M256 248 L256 100 A148 148 0 0 1 386 190 Z"
+        fill="rgba(56,189,248,0.14)"/>
+
+  <!-- Traffic pulse through the lens -->
+  <path d="M86 268 C140 268 158 214 196 214 C236 214 248 318 292 318 C336 318 354 248 426 248"
+        fill="none" stroke="url(#beam)" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Core node -->
+  <circle cx="256" cy="248" r="18" fill="#e0f2fe"/>
+  <circle cx="256" cy="248" r="10" fill="#38bdf8"/>
+
+  <!-- TX accent node -->
+  <circle cx="386" cy="190" r="16" fill="#f472b6"/>
+  <circle cx="386" cy="190" r="7" fill="#fce7f3"/>
 </svg>

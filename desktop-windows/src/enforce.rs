@@ -1,7 +1,7 @@
-//! Active Windows enforcement: Windows Defender Firewall blocking + Win32 TCP kill + process terminate.
+//! Active Windows enforcement: always linked to Windows Defender Firewall + Win32 TCP kill.
 //!
-//! By default starts in safe record-only mode unless `NETTRAFIQ_ENFORCE=1` (or user enables active
-//! blocking in the UI while running elevated as Administrator).
+//! On Windows, Deny policies sync to `NetTrafiq_*` Defender rules whenever an elevated
+//! process can write them. `NETTRAFIQ_ENFORCE=0` can force the link off for debugging.
 
 use crate::policy::PolicyRule;
 use serde::Serialize;
@@ -18,6 +18,10 @@ pub struct EnforceSnapshot {
     pub is_admin: bool,
     pub fail_open: bool,
     pub applied_rules: usize,
+    /// True when the active Windows Firewall profile reports State=ON.
+    /// NetTrafiq_* rules do nothing while the OS firewall service/profile is off.
+    #[serde(default)]
+    pub windows_firewall_on: bool,
     pub notes: Vec<String>,
 }
 
@@ -30,17 +34,16 @@ pub struct WindowsWfpEnforceService {
 impl WindowsWfpEnforceService {
     pub fn from_env() -> Self {
         let admin = is_running_as_admin();
-        let env_enabled = matches!(
-            std::env::var("NETTRAFIQ_ENFORCE")
-                .or_else(|_| std::env::var("NETMON_ENFORCE"))
-                .unwrap_or_default()
-                .trim()
-                .to_ascii_lowercase()
-                .as_str(),
-            "1" | "true" | "yes" | "on"
+        // Windows default: always linked to Defender. Opt out only with ENFORCE=0/false/off.
+        let env = std::env::var("NETTRAFIQ_ENFORCE")
+            .or_else(|_| std::env::var("NETMON_ENFORCE"))
+            .unwrap_or_default();
+        let disabled = matches!(
+            env.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
         );
         Self {
-            enabled: AtomicBool::new(env_enabled && admin),
+            enabled: AtomicBool::new(!disabled),
             is_admin: admin,
             rules: Mutex::new(HashMap::new()),
         }
@@ -54,12 +57,28 @@ impl WindowsWfpEnforceService {
         self.enabled.load(Ordering::Relaxed)
     }
 
-    /// Toggle active Windows Defender Firewall enforcement.
-    /// Non-admin UI can enable via one-shot UAC helper (no full-app restart required).
+    /// Sync Deny rules to Defender (ensure OS firewall on). Used at start (admin)
+    /// and from Elevation「同步到防火牆」; not a user on/off toggle.
+    /// Non-admin path uses one-shot UAC (no full-app restart).
     pub fn set_enabled(&self, enable: bool, existing_rules: &[PolicyRule]) -> Result<EnforceSnapshot, String> {
         if enable {
-            if self.is_admin {
+            // Re-enable link unless env forced it off (set_enabled(true) from UI sync).
+            if !self.enabled.load(Ordering::Relaxed) {
+                let env = std::env::var("NETTRAFIQ_ENFORCE")
+                    .or_else(|_| std::env::var("NETMON_ENFORCE"))
+                    .unwrap_or_default();
+                let disabled = matches!(
+                    env.trim().to_ascii_lowercase().as_str(),
+                    "0" | "false" | "no" | "off"
+                );
+                if disabled {
+                    return Err("Defender 連動已由 NETTRAFIQ_ENFORCE=0 關閉".into());
+                }
                 self.enabled.store(true, Ordering::SeqCst);
+            }
+            if self.is_admin {
+                // Best-effort: still sync rules even if turning the profile on fails.
+                let _ = ensure_windows_firewall_on();
                 for r in existing_rules {
                     let _ = self.sync_rule(r);
                 }
@@ -67,7 +86,6 @@ impl WindowsWfpEnforceService {
                 crate::elevate::run_elevated(crate::elevate::ElevateCommand::SyncDenyRules {
                     rules: existing_rules.to_vec(),
                 })?;
-                self.enabled.store(true, Ordering::SeqCst);
                 let mut guard = self.rules.lock().unwrap();
                 guard.clear();
                 for r in existing_rules {
@@ -90,6 +108,9 @@ impl WindowsWfpEnforceService {
         Ok(self.snapshot())
     }
 
+    /// Sync one policy rule into Windows Defender Firewall as `NetTrafiq_*`.
+    /// Non-admin skips netsh/UAC here (avoids a prompt on every edit); use
+    /// Elevation「同步到防火牆」for a one-shot elevated sync.
     pub fn sync_rule(&self, rule: &PolicyRule) -> EnforceSnapshot {
         if !self.enabled.load(Ordering::Relaxed) {
             return self.snapshot();
@@ -97,30 +118,20 @@ impl WindowsWfpEnforceService {
         let should_block = rule.enabled
             && !rule.is_expired()
             && rule.action.eq_ignore_ascii_case("deny");
-        if self.is_admin {
-            let mut guard = self.rules.lock().unwrap();
-            if should_block {
-                if apply_windows_firewall_block_rule_direct(rule).is_ok() {
-                    guard.insert(rule.id.clone(), rule.clone());
-                }
-            } else {
-                remove_windows_firewall_rule_direct(&rule.id);
-                guard.remove(&rule.id);
-            }
-        } else if should_block {
-            if crate::elevate::run_elevated(crate::elevate::ElevateCommand::ApplyFirewallRule {
-                rule: rule.clone(),
-            })
-            .is_ok()
-            {
-                self.rules.lock().unwrap().insert(rule.id.clone(), rule.clone());
+        if !self.is_admin {
+            // Policy remains in SQLite; Defender write needs an elevated process.
+            return self.snapshot();
+        }
+        let mut guard = self.rules.lock().unwrap();
+        if should_block {
+            if apply_windows_firewall_block_rule_direct(rule).is_ok() {
+                guard.insert(rule.id.clone(), rule.clone());
             }
         } else {
-            let _ = crate::elevate::run_elevated(crate::elevate::ElevateCommand::RemoveFirewallRule {
-                rule_id: rule.id.clone(),
-            });
-            self.rules.lock().unwrap().remove(&rule.id);
+            remove_windows_firewall_rule_direct(&rule.id);
+            guard.remove(&rule.id);
         }
+        drop(guard);
         self.snapshot()
     }
 
@@ -128,13 +139,8 @@ impl WindowsWfpEnforceService {
         if self.enabled.load(Ordering::Relaxed) {
             if self.is_admin {
                 remove_windows_firewall_rule_direct(rule_id);
-            } else {
-                let _ = crate::elevate::run_elevated(
-                    crate::elevate::ElevateCommand::RemoveFirewallRule {
-                        rule_id: rule_id.to_string(),
-                    },
-                );
             }
+            // Non-admin: SQLite delete already done by caller; Defender cleanup on next elevated sync/clear.
             self.rules.lock().unwrap().remove(rule_id);
         }
         self.snapshot()
@@ -143,12 +149,15 @@ impl WindowsWfpEnforceService {
     pub fn snapshot(&self) -> EnforceSnapshot {
         let count = self.rules.lock().unwrap().len();
         let active = self.enabled.load(Ordering::Relaxed);
+        let fw_on = windows_firewall_current_profile_on();
         if !active {
-            let note = if self.is_admin {
-                "目前已具備管理員權限，可隨時於「防火牆政策」啟用主動封鎖".into()
-            } else {
-                "目前為唯讀監控模式；啟用封鎖或中斷 TCP 時會透過 UAC 提權幫手執行（無需整支程式重啟）".into()
-            };
+            let mut notes = vec![
+                "Defender 連動已關閉（NETTRAFIQ_ENFORCE=0）".into(),
+                "Deny 規則只存在本機政策庫，不會寫入 Windows 防火牆".into(),
+            ];
+            if !fw_on {
+                notes.push("系統防火牆設定檔目前為關閉".into());
+            }
             return EnforceSnapshot {
                 backend: "record-only".into(),
                 platform: "windows".into(),
@@ -156,11 +165,26 @@ impl WindowsWfpEnforceService {
                 is_admin: self.is_admin,
                 fail_open: true,
                 applied_rules: 0,
-                notes: vec![
-                    note,
-                    "封鎖粒度：應用程式路徑 + 遠端 IP/CIDR；SetTcpEntry 僅支援 IPv4 TCP".into(),
-                ],
+                windows_firewall_on: fw_on,
+                notes,
             };
+        }
+        let mut notes = vec![
+            "已連動 Windows Defender Firewall（Deny → NetTrafiq_*）".into(),
+            "封鎖粒度：應用程式路徑 + 遠端 IP/CIDR（非封包層 WFP callout）".into(),
+            "結束程式時會清除 NetTrafiq_* 規則；中斷連線（SetTcpEntry）僅 IPv4 TCP".into(),
+        ];
+        if !self.is_admin {
+            notes.insert(
+                0,
+                "目前非管理員：規則已保存在本機；寫入 Defender 請至「提升權限」同步或重啟為管理員".into(),
+            );
+        }
+        if !fw_on {
+            notes.insert(
+                0,
+                "警告：Windows 防火牆目前關閉，Defender 規則不會擋流量".into(),
+            );
         }
         EnforceSnapshot {
             backend: "windows-firewall-active".into(),
@@ -169,13 +193,76 @@ impl WindowsWfpEnforceService {
             is_admin: self.is_admin,
             fail_open: false,
             applied_rules: count,
-            notes: vec![
-                "已啟用 Windows Defender Firewall 主動封鎖（Deny → NetTrafiq_* 規則）".into(),
-                "封鎖粒度：應用程式路徑 + 遠端 IP/CIDR（非封包層 WFP callout）".into(),
-                "中斷連線：SetTcpEntry 僅涵蓋 IPv4 TCP；結束或停用時會清除 NetTrafiq_* 規則".into(),
-            ],
+            windows_firewall_on: fw_on,
+            notes,
         }
     }
+}
+
+/// True when the *current* network profile's Windows Firewall State is ON.
+pub fn windows_firewall_current_profile_on() -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let output = Command::new("netsh")
+            .args(["advfirewall", "show", "currentprofile", "state"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let Ok(out) = output else {
+            return false;
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        // Localized: "State ON" / "狀態 ON" / "狀態                                 開啟"
+        for line in text.lines() {
+            let lower = line.to_ascii_lowercase();
+            if !(lower.contains("state") || line.contains("狀態") || line.contains("状态")) {
+                continue;
+            }
+            if lower.contains("on")
+                || line.contains("開啟")
+                || line.contains("打开")
+                || line.contains("開")
+            {
+                // Avoid matching "off" / "關閉"
+                if lower.contains("off") || line.contains("關閉") || line.contains("关闭") {
+                    return false;
+                }
+                return true;
+            }
+            if lower.contains("off") || line.contains("關閉") || line.contains("关闭") {
+                return false;
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Turn on Windows Firewall for all profiles (required for NetTrafiq_* rules to filter).
+pub(crate) fn ensure_windows_firewall_on() -> Result<(), String> {
+    if windows_firewall_current_profile_on() {
+        return Ok(());
+    }
+    run_netsh_hidden(&[
+        "advfirewall".into(),
+        "set".into(),
+        "allprofiles".into(),
+        "state".into(),
+        "on".into(),
+    ])
+    .map_err(|e| format!("無法開啟 Windows 防火牆（NetTrafiq 規則否則不會生效）：{e}"))?;
+    if !windows_firewall_current_profile_on() {
+        return Err(
+            "已嘗試開啟 Windows 防火牆，但目前設定檔仍顯示關閉；請至「Windows 安全性 → 防火牆」手動開啟"
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn fw_rule_name(rule_id: &str) -> String {
@@ -221,6 +308,10 @@ pub(crate) fn apply_windows_firewall_block_rule_direct(rule: &PolicyRule) -> Res
         _ => vec!["out"],
     };
 
+    let cidr = rule.remote_cidr.trim();
+    let has_specific_ip =
+        !cidr.is_empty() && cidr != "*" && cidr != "0.0.0.0/0" && cidr != "::/0";
+
     for dir in dirs {
         let mut args = vec![
             "advfirewall".into(),
@@ -236,8 +327,7 @@ pub(crate) fn apply_windows_firewall_block_rule_direct(rule: &PolicyRule) -> Res
         if !rule.app_path.trim().is_empty() && std::path::Path::new(rule.app_path.trim()).is_file() {
             args.push(format!("program={}", rule.app_path.trim()));
         }
-        let cidr = rule.remote_cidr.trim();
-        if !cidr.is_empty() && cidr != "*" && cidr != "0.0.0.0/0" && cidr != "::/0" {
+        if has_specific_ip {
             args.push(format!("remoteip={cidr}"));
         }
         run_netsh_hidden(&args)?;

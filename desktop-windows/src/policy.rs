@@ -181,7 +181,8 @@ impl PolicyEngine {
                  last_seen REAL NOT NULL,
                  seen_count INTEGER NOT NULL DEFAULT 1
              );",
-        )
+        )?;
+        Ok(())
     }
 
     pub fn upsert_rule(&self, rule: PolicyRule) -> PolicyRule {

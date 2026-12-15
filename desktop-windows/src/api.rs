@@ -112,9 +112,15 @@ impl DesktopEngine {
         let enforce = WindowsWfpEnforceService::from_env();
         let geoip = GeoIpResolver::start(None);
         let security = SecurityEngine::start();
+        // Windows default: always linked to Defender. Admin start ensures FW on + syncs Deny.
         if enforce.is_enabled() {
-            for r in policy.list_rules() {
-                let _ = enforce.sync_rule(&r);
+            let rules = policy.list_rules();
+            if enforce.is_admin() {
+                let _ = enforce.set_enabled(true, &rules);
+            } else {
+                for r in &rules {
+                    let _ = enforce.sync_rule(r);
+                }
             }
         }
         let (today_rx, today_tx) = store.get_today_totals();
