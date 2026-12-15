@@ -1,0 +1,79 @@
+# NetTrafiq
+
+[English](README.md) | [繁體中文](README.zh-TW.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
+
+<p align="center">
+  <img src="assets/hero.jpg" alt="NetTrafiq — Real-Time Network Visibility and Control" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/Symbol1001/NetTrafiq/releases/latest"><img src="https://img.shields.io/github/v/release/Symbol1001/NetTrafiq?style=flat-square&color=0ea5e9" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Symbol1001/NetTrafiq?style=flat-square&color=22c55e" alt="License"></a>
+  <img src="https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square" alt="Platform">
+  <img src="https://img.shields.io/badge/stack-Rust%20%2B%20egui-f97316?style=flat-square" alt="Stack">
+  <a href="https://github.com/Symbol1001/NetTrafiq/stargazers"><img src="https://img.shields.io/github/stars/Symbol1001/NetTrafiq?style=flat-square" alt="Stars"></a>
+  <a href="https://github.com/Symbol1001/NetTrafiq/releases"><img src="https://img.shields.io/github/downloads/Symbol1001/NetTrafiq/total?style=flat-square&color=22c55e" alt="Downloads"></a>
+</p>
+
+<p align="center"><strong>リアルタイムのネットワーク可視化と接続制御</strong><br>
+Windows ネイティブデスクトップ · MIT · ローカル優先オフライン</p>
+
+---
+
+## クイックスタート
+
+```powershell
+cd desktop-windows
+.\build.ps1
+# パッケージ：.\pack.ps1
+```
+
+または **[Releases](https://github.com/Symbol1001/NetTrafiq/releases/latest)** からビルド済みバイナリを入手できます。
+
+ライセンス：**[MIT](LICENSE)** · 変更履歴：[`CHANGELOG.md`](CHANGELOG.md) · 詳細：[`desktop-windows/README.md`](desktop-windows/README.md)
+
+---
+
+## なぜ NetTrafiq か
+
+バックグラウンドで多数のアプリが通信しているのに、「接続中／未接続」しか見えないことが多いです。NetTrafiq は次を一つの Windows ネイティブアプリにまとめます。
+
+1. **可視化** — ライブ RX/TX 波形、世界地図、列幅可変テーブル、履歴統計  
+2. **制御と C2 ガード** — 個人ファイアウォール、オフライン脅威インテル、ライブリクログ、監視モード  
+3. **ネイティブで軽量** — 純 Rust + `egui`/`eframe`（**Python なし・WebView2 なし**）、テーマ、繁／简／英／日  
+4. **ローカル優先** — 既定は 100% オフライン。API は `127.0.0.1` のみ
+
+---
+
+## リポジトリ構成
+
+```text
+.
+├── assets/hero.jpg
+├── desktop-windows/
+├── docs/
+├── LICENSE
+├── CHANGELOG.md
+├── README.md / README.zh-TW.md / README.zh-CN.md / README.ja.md
+```
+
+- [`docs/architecture.md`](docs/architecture.md)
+- [`docs/api-and-policy.md`](docs/api-and-policy.md)
+
+---
+
+## ダウンロード透明性
+
+既定は **完全オフライン**。任意ダウンロードの詳細は英語版 README を参照。本機パスは `%LOCALAPPDATA%\NetTrafiq\`。
+
+> **約束：** ユーザーが明示した公開データセット以外の外部通信は行いません。
+
+---
+
+## ライセンス
+
+**[MIT License](LICENSE)**
+
+## データ帰属
+
+- [DB-IP](https://db-ip.com)（CC BY 4.0）、[Feodo](https://feodotracker.abuse.ch/)、[Spamhaus DROP](https://www.spamhaus.org/drop/)、[Emerging Threats](https://rules.emergingthreats.net/)、[Natural Earth](https://www.naturalearthdata.com/)（Public Domain）

@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+*.egg-info/
+*.csv
+*.db
+*.db-wal
+*.db-shm
+*.mmdb
+*.mmdb.gz
+.DS_Store
+
+# Build & release outputs
+release/
+dist/
+build/
+**/dist/
+**/node_modules/
+**/target/
