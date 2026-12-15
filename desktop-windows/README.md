@@ -21,6 +21,7 @@
     - **離線 C2 威脅情資比對與到期提醒**：透過統一的「下載 / 更新離線資料庫」視窗一鍵下載免費開源清單（abuse.ch Feodo C2、Spamhaus DROP、Emerging Threats）或自訂放入 `.txt/.cidr` 至 `%LOCALAPPDATA%\NetTrafiq\threat_intel\`；可選開啟定期提醒（1 / 3 / 7 天），到期或缺檔只跳出視窗由使用者確認，不會靜默下載。
     - **離線數位簽章與高風險行為偵測**：透過 Win32 `WinVerifyTrust`（同時驗證 PE 內嵌簽章與 Windows `.cat` Catalog 簽章，並嚴格停用線上撤銷查驗，零外連）自動辨識無數位簽章程式、高風險目錄（`Temp`、`Downloads`、`node_modules`、`Users\Public`）、腳本工具（`powershell`/`python`/`node` 等）與常見 C2 異常埠外連。
     - **即時風險（Tracking Log）**：累積 Medium 以上風險偵測為紀錄（時間欄在前、新→舊排序）；連線消失後仍保留一段時間；可清除；支援追蹤／中斷／封鎖／結束程序。
+    - **信任清單**：可檢視／移除已信任 App／IP（僅降低 Live Risk 噪音；**不是**防火牆 Allow，也不會解除 Deny）。
     - **監看模式**含兩種子模式（執行中會鎖定目前種類）：
       - **基線差異（Baseline Diff）**：鎖定目前連線為乾淨基線，只列出監看期間新出現的連網程式與陌生外連。
       - **單一應用（App Track）**：選擇程式後完整記錄其外連、埠口、地理／ISP、風險原因與事件時間軸；可從即時風險或即時連線一鍵進入。
@@ -44,7 +45,7 @@
   - 資料儲存於 `%LOCALAPPDATA%\NetTrafiq\`（`traffic.db`、`policy.db`、`watch.db`、`settings.json`、`origin.json`、`geoip\*.mmdb`、`threat_intel\*.txt`、`exports\*.csv`；若偵測到舊版 `%LOCALAPPDATA%\netmon-desktop\` 會自動移轉既有資料庫）。
   - **本機 REST API 預設關閉**（`127.0.0.1:8765`）；於「檢視」選單勾選或設 `NETTRAFIQ_HTTP=1` 啟用。啟用後除 `/api/v1/health` 外需 Bearer／`X-NetTrafiq-Token`（權杖檔預設僅目前使用者可讀寫）。
   - 主題可跟隨 Windows「應用程式深淺色」；縮至系統匣且未開懸浮條時停止 GPU 重繪，採集維持約 1 秒一次。
-- **防火牆執行層**：內建 `WindowsWfpEnforceService`，預設連動 Defender（`Deny` → `NetTrafiq_*`）。寫入防火牆／中斷 TCP／結束程序需管理員進程或短生命週期 UAC 幫手；`SetTcpEntry` 僅 IPv4 TCP。結束後保留 `NetTrafiq_*`（卸載／關閉連動才清除）。`native/` 預留未來 WFP Callout。
+- **防火牆執行層**：內建 `WindowsWfpEnforceService`，預設連動 Defender（`Deny` → `NetTrafiq_*`）。**寫入／編輯封鎖政策需管理員進程**（非管理員唯讀）；中斷 TCP／結束程序在非管理員時可能另彈 UAC 幫手；`SetTcpEntry` 僅 IPv4 TCP。結束後保留 `NetTrafiq_*`（卸載／關閉連動才清除）。`native/` 預留未來 WFP Callout。
 - **發行／安裝**：`.\pack.ps1` 產出可攜式 exe／ZIP，若設定 `NETTRAFIQ_SIGN_CERT` 會以 `signtool` 做時間戳 Authenticode 簽章；同目錄附 `install.ps1`／`uninstall.ps1`（卸載會嘗試清掉防火牆規則與捷徑）。
 
 ## Authenticode 程式碼簽章（發行用）
