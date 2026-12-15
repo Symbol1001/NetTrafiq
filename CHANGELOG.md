@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.6.1] — 2026-12-15
+
+### Windows (`desktop-windows`)
+
+- **偵測加深**：首次外連、短時間多目標、隧道／異常埠、低信任簽章、父程序鏈（均可在安全頁開關）。
+- **半自動反應**：Critical C2「立即封鎖此 IP」、建議封鎖、批次 Track／封鎖／清除；仍需一次點擊，預設不自動寫入 Defender。
+- **信任／降噪 allowlist**：信任 App／IP，寫入 `settings.json`。
+- **今日安全摘要**與一日報告匯出（UTF-8 BOM CSV + Markdown）。
+- **情資新鮮度**：顯示筆數、年齡、SHA-256；超過 7 天黃字提醒（不自動外連）。
+
 ## [0.6.0] — 2026-12-15
 
 ### Windows (`desktop-windows`)

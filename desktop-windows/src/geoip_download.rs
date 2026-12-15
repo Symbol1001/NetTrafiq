@@ -4,6 +4,7 @@
 //! user explicitly enables `auto_update_geoip` in `%LOCALAPPDATA%\NetTrafiq\settings.json`.
 
 use crate::geoip::{geoip_dir, GeoIpResolver};
+use crate::security::DetectionConfig;
 use crate::storage::app_data_dir;
 use crate::ui::i18n::Language;
 use crate::ui::theme::ThemeMode;
@@ -48,6 +49,15 @@ pub struct GeoIpSettings {
     /// Persisted UI display language (zh-tw / zh-cn / en / ja).
     #[serde(default)]
     pub language: Language,
+    /// Offline SecurityEngine detection toggles (all on by default).
+    #[serde(default)]
+    pub detection: DetectionConfig,
+    /// Trusted app paths / process names (Live Risk noise reduction).
+    #[serde(default)]
+    pub trusted_apps: Vec<String>,
+    /// Trusted remote IPs (Live Risk noise reduction).
+    #[serde(default)]
+    pub trusted_ips: Vec<String>,
 }
 
 impl Default for GeoIpSettings {
@@ -60,6 +70,9 @@ impl Default for GeoIpSettings {
             follow_system_theme: true,
             enable_local_api: false,
             language: Language::default(),
+            detection: DetectionConfig::default(),
+            trusted_apps: Vec::new(),
+            trusted_ips: Vec::new(),
         }
     }
 }

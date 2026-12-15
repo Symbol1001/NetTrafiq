@@ -76,6 +76,9 @@ pub struct ConnectionInfo {
     /// UDP / IPv6 / Listen sockets stay false and should display as unmeasured.
     #[serde(default)]
     pub traffic_measured: bool,
+    /// Parent process exe name from Toolhelp32 (best-effort; empty when unknown).
+    #[serde(default)]
+    pub parent_process_name: String,
 }
 
 impl ConnectionInfo {
@@ -106,11 +109,17 @@ impl ConnectionInfo {
             rx_rate: 0.0,
             tx_rate: 0.0,
             traffic_measured: false,
+            parent_process_name: String::new(),
         }
     }
 
     pub fn with_app_path(mut self, app_path: impl Into<String>) -> Self {
         self.app_path = app_path.into();
+        self
+    }
+
+    pub fn with_parent(mut self, parent_process_name: impl Into<String>) -> Self {
+        self.parent_process_name = parent_process_name.into();
         self
     }
 
@@ -1094,7 +1103,8 @@ mod win_native {
             Some((name, full_path))
         }
 
-        fn snapshot_toolhelp_names() -> HashMap<u32, String> {
+        /// pid → (exe_name, parent_pid)
+        fn snapshot_toolhelp() -> HashMap<u32, (String, u32)> {
             let mut map = HashMap::new();
             let snap = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
             if snap.is_null() || snap == INVALID_HANDLE_VALUE {
@@ -1107,7 +1117,7 @@ mod win_native {
             while ok != 0 {
                 let exe = utf16_slice_to_string(&entry.szExeFile);
                 if !exe.is_empty() {
-                    map.insert(entry.th32ProcessID, exe);
+                    map.insert(entry.th32ProcessID, (exe, entry.th32ParentProcessID));
                 }
                 ok = unsafe { Process32NextW(snap, &mut entry) };
             }
@@ -1118,7 +1128,7 @@ mod win_native {
             &mut self,
             pid: u32,
             now: Instant,
-            toolhelp_fallback: &mut Option<HashMap<u32, String>>,
+            toolhelp_fallback: &mut Option<HashMap<u32, (String, u32)>>,
         ) -> (String, String) {
             if pid == 0 {
                 return ("System Idle Process".into(), String::new());
@@ -1139,14 +1149,27 @@ mod win_native {
             }
 
             // Fallback to Toolhelp32 snapshot for protected/PPL system processes
-            let map = toolhelp_fallback.get_or_insert_with(Self::snapshot_toolhelp_names);
-            if let Some(name) = map.get(&pid) {
+            let map = toolhelp_fallback.get_or_insert_with(Self::snapshot_toolhelp);
+            if let Some((name, _)) = map.get(&pid) {
                 let res = (name.clone(), String::new());
                 self.cache.insert(pid, (res.0.clone(), String::new(), now));
                 return res;
             }
 
             ("-".into(), String::new())
+        }
+
+        pub fn parent_name(
+            pid: u32,
+            toolhelp: &HashMap<u32, (String, u32)>,
+        ) -> String {
+            let Some((_, ppid)) = toolhelp.get(&pid) else {
+                return String::new();
+            };
+            toolhelp
+                .get(ppid)
+                .map(|(n, _)| n.clone())
+                .unwrap_or_default()
         }
 
         pub fn maybe_prune(&mut self, now: Instant) {
@@ -1224,7 +1247,9 @@ mod win_native {
 
         let mut conns = Vec::with_capacity(256);
         let mut tcp_states: HashMap<String, u64> = HashMap::new();
-        let mut toolhelp_fallback: Option<HashMap<u32, String>> = None;
+        // Eager Toolhelp snapshot: parent-chain heuristics + protected-process name fallback.
+        let mut toolhelp_fallback: Option<HashMap<u32, (String, u32)>> =
+            Some(ProcessResolver::snapshot_toolhelp());
         let mut active_tcp4: std::collections::HashSet<Tcp4Key> = std::collections::HashSet::new();
 
         // 1. TCP IPv4 (+ optional per-connection EStats byte counters)
@@ -1255,6 +1280,10 @@ mod win_native {
                         let pid = row.dwOwningPid;
                         let (proc_name, app_path) =
                             resolver.resolve(pid, now, &mut toolhelp_fallback);
+                        let parent = toolhelp_fallback
+                            .as_ref()
+                            .map(|m| ProcessResolver::parent_name(pid, m))
+                            .unwrap_or_default();
                         let mut info = ConnectionInfo::new(
                             "TCP",
                             status.clone(),
@@ -1265,7 +1294,8 @@ mod win_native {
                             Some(pid),
                             proc_name,
                         )
-                        .with_app_path(app_path);
+                        .with_app_path(app_path)
+                        .with_parent(parent);
 
                         // EStats is meaningful for non-LISTEN IPv4 TCP sockets.
                         if status != "LISTEN" {
@@ -1319,6 +1349,10 @@ mod win_native {
                         let pid = row.dwOwningPid;
                         let (proc_name, app_path) =
                             resolver.resolve(pid, now, &mut toolhelp_fallback);
+                        let parent = toolhelp_fallback
+                            .as_ref()
+                            .map(|m| ProcessResolver::parent_name(pid, m))
+                            .unwrap_or_default();
                         conns.push(
                             ConnectionInfo::new(
                                 "TCP6",
@@ -1330,7 +1364,8 @@ mod win_native {
                                 Some(pid),
                                 proc_name,
                             )
-                            .with_app_path(app_path),
+                            .with_app_path(app_path)
+                            .with_parent(parent),
                         );
                     }
                 }
@@ -1355,6 +1390,10 @@ mod win_native {
                         let pid = row.dwOwningPid;
                         let (proc_name, app_path) =
                             resolver.resolve(pid, now, &mut toolhelp_fallback);
+                        let parent = toolhelp_fallback
+                            .as_ref()
+                            .map(|m| ProcessResolver::parent_name(pid, m))
+                            .unwrap_or_default();
                         conns.push(
                             ConnectionInfo::new(
                                 "UDP",
@@ -1366,7 +1405,8 @@ mod win_native {
                                 Some(pid),
                                 proc_name,
                             )
-                            .with_app_path(app_path),
+                            .with_app_path(app_path)
+                            .with_parent(parent),
                         );
                     }
                 }
@@ -1391,6 +1431,10 @@ mod win_native {
                         let pid = row.dwOwningPid;
                         let (proc_name, app_path) =
                             resolver.resolve(pid, now, &mut toolhelp_fallback);
+                        let parent = toolhelp_fallback
+                            .as_ref()
+                            .map(|m| ProcessResolver::parent_name(pid, m))
+                            .unwrap_or_default();
                         conns.push(
                             ConnectionInfo::new(
                                 "UDP6",
@@ -1402,7 +1446,8 @@ mod win_native {
                                 Some(pid),
                                 proc_name,
                             )
-                            .with_app_path(app_path),
+                            .with_app_path(app_path)
+                            .with_parent(parent),
                         );
                     }
                 }

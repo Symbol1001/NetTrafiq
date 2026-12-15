@@ -22,7 +22,7 @@ use crate::geoip::{geoip_dir, normalize_ip};
 use crate::geoip_download::{
     load_geoip_settings, save_geoip_settings, DownloadPhase, GeoDownloadTask, GeoIpSettings,
 };
-use crate::security::{threat_intel_dir, IntelUpdatePhase, RiskLevel};
+use crate::security::{threat_intel_dir, IntelUpdatePhase, RiskLevel, TrustAllowlist};
 use crate::storage::app_data_dir;
 use crate::tray::SystemTrayManager;
 use crate::ui::connections::{ConnectionsUiAction, ConnectionsViewState};
@@ -149,6 +149,8 @@ impl NetTrafiqApp {
         {
             engine.security.start_update_feeds();
         }
+
+        apply_security_settings(&engine, &geoip_settings);
 
         Self {
             control,
@@ -2483,6 +2485,16 @@ impl eframe::App for NetTrafiqApp {
 }
 
 /// Draw a sidebar navigation item with a 3px active accent bar, vector icon, label, and optional count badge.
+fn apply_security_settings(engine: &DesktopEngine, settings: &GeoIpSettings) {
+    engine
+        .security
+        .set_detection_config(settings.detection.clone());
+    engine.security.set_allowlist(TrustAllowlist::from_lists(
+        &settings.trusted_apps,
+        &settings.trusted_ips,
+    ));
+}
+
 fn draw_sidebar_nav_item(
     ui: &mut egui::Ui,
     icon: IconKind,

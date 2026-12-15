@@ -4,7 +4,12 @@ use crate::api::{DesktopEngine, GeoSnapshot};
 use crate::collector::ConnectionInfo;
 use crate::enforce::{kill_tcp_connection, relaunch_as_admin, terminate_process};
 use crate::geoip::normalize_ip;
-use crate::security::{threat_intel_dir, IntelUpdatePhase, RiskLevel, SignatureStatus};
+use crate::geoip_download::{load_geoip_settings, save_geoip_settings};
+use crate::integrity::short_hash;
+use crate::security::{
+    threat_intel_dir, IntelUpdatePhase, RiskLevel, SignatureStatus, TrustAllowlist,
+};
+use crate::storage::app_data_dir;
 use crate::ui::format::{format_endpoint, format_uptime};
 use crate::ui::i18n::Strings;
 use crate::ui::icons::{inline_icon, IconKind};
@@ -15,7 +20,9 @@ use crate::watch::{app_key_of, WatchKind, WatchRuntime, WatchStatus};
 use chrono::Local;
 use eframe::egui::{self, Color32, RichText};
 use egui_extras::{Column, TableBuilder};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -61,7 +68,25 @@ pub struct SecurityViewState {
     pub watch_include_private: bool,
     /// Accumulated live-risk detections (tracking log), newest first by first_seen.
     live_risk_log: HashMap<String, LiveRiskEntry>,
+    /// Selected Live Risk row keys for batch actions.
+    selected_risk_keys: HashSet<String>,
+    /// Critical C2 prompt awaiting one-click suggested block (remote_ip, process, app_path, direction).
+    critical_prompt: Option<CriticalPrompt>,
+    /// Session counters for today's summary (reset at local midnight).
+    day_key: String,
+    day_critical_hits: u32,
+    day_high_hits: u32,
+    day_new_proc_hits: u32,
     pub feedback: Option<(String, bool, Instant)>,
+}
+
+#[derive(Debug, Clone)]
+struct CriticalPrompt {
+    remote_ip: String,
+    process_name: String,
+    app_path: String,
+    direction: String,
+    shown_at: Instant,
 }
 
 impl Default for SecurityViewState {
@@ -75,6 +100,12 @@ impl Default for SecurityViewState {
             watch_pick_app: None,
             watch_include_private: true,
             live_risk_log: HashMap::new(),
+            selected_risk_keys: HashSet::new(),
+            critical_prompt: None,
+            day_key: Local::now().format("%Y-%m-%d").to_string(),
+            day_critical_hits: 0,
+            day_high_hits: 0,
+            day_new_proc_hits: 0,
             feedback: None,
         }
     }
@@ -102,12 +133,23 @@ impl SecurityViewState {
         self.ingest_live_risk_log(conns, geo, engine);
     }
 
+    fn roll_day_counters_if_needed(&mut self) {
+        let today = Local::now().format("%Y-%m-%d").to_string();
+        if self.day_key != today {
+            self.day_key = today;
+            self.day_critical_hits = 0;
+            self.day_high_hits = 0;
+            self.day_new_proc_hits = 0;
+        }
+    }
+
     fn ingest_live_risk_log(
         &mut self,
         conns: &[ConnectionInfo],
         geo: &GeoSnapshot,
         engine: &DesktopEngine,
     ) {
+        self.roll_day_counters_if_needed();
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs_f64())
@@ -118,11 +160,21 @@ impl SecurityViewState {
         }
 
         for c in conns {
-            let risk = engine.security.assess_connection(c);
+            let rip = normalize_ip(&c.remote_addr);
+            let geo_label = if rip.is_empty() {
+                "-".into()
+            } else {
+                geo.ip_map
+                    .get(&rip)
+                    .map(|g| g.label.clone())
+                    .unwrap_or_else(|| "-".into())
+            };
+            let risk = engine
+                .security
+                .assess_connection_with_geo(c, Some(geo_label.as_str()));
             if risk.level < RiskLevel::Medium {
                 continue;
             }
-            let rip = normalize_ip(&c.remote_addr);
             if rip.is_empty() {
                 continue;
             }
@@ -132,12 +184,9 @@ impl SecurityViewState {
                 rip,
                 c.remote_port.unwrap_or(0)
             );
-            let geo_label = geo
-                .ip_map
-                .get(&rip)
-                .map(|g| g.label.clone())
-                .unwrap_or_else(|| "-".into());
 
+            let mut escalated = false;
+            let mut is_new = false;
             if let Some(entry) = self.live_risk_log.get_mut(&key) {
                 entry.last_seen = now;
                 entry.active = true;
@@ -151,6 +200,7 @@ impl SecurityViewState {
                     // Escalation counts as a fresh log hit — bump to top.
                     entry.first_seen = now;
                     entry.level = risk.level;
+                    escalated = true;
                 } else {
                     entry.level = risk.level;
                 }
@@ -167,6 +217,7 @@ impl SecurityViewState {
                     entry.process_name = c.process_name.clone();
                 }
             } else {
+                is_new = true;
                 self.live_risk_log.insert(
                     key,
                     LiveRiskEntry {
@@ -181,7 +232,7 @@ impl SecurityViewState {
                         direction: c.direction.clone(),
                         local_addr: c.local_addr.clone(),
                         local_port: c.local_port,
-                        remote_ip: rip,
+                        remote_ip: rip.clone(),
                         remote_port: c.remote_port,
                         level: risk.level,
                         reasons: risk.reasons.clone(),
@@ -189,10 +240,18 @@ impl SecurityViewState {
                     },
                 );
             }
+            if is_new || escalated {
+                self.note_day_hit(risk.level, &risk.reasons);
+                if risk.level == RiskLevel::Critical && risk.threat_feed.is_some() {
+                    self.arm_critical_prompt(c, &rip);
+                }
+            }
         }
 
         self.live_risk_log
             .retain(|_, e| now - e.last_seen <= LIVE_RISK_TTL_SECS);
+        self.selected_risk_keys
+            .retain(|k| self.live_risk_log.contains_key(k));
 
         if self.live_risk_log.len() > LIVE_RISK_LOG_CAP {
             let mut keys: Vec<(String, f64)> = self
@@ -207,8 +266,34 @@ impl SecurityViewState {
             let drop_n = self.live_risk_log.len() - LIVE_RISK_LOG_CAP;
             for (k, _) in keys.into_iter().take(drop_n) {
                 self.live_risk_log.remove(&k);
+                self.selected_risk_keys.remove(&k);
             }
         }
+    }
+
+    fn note_day_hit(&mut self, level: RiskLevel, reasons: &[String]) {
+        match level {
+            RiskLevel::Critical => self.day_critical_hits = self.day_critical_hits.saturating_add(1),
+            RiskLevel::High => self.day_high_hits = self.day_high_hits.saturating_add(1),
+            _ => {}
+        }
+        if reasons.iter().any(|r| r.contains("首次對外")) {
+            self.day_new_proc_hits = self.day_new_proc_hits.saturating_add(1);
+        }
+    }
+
+    fn arm_critical_prompt(&mut self, c: &ConnectionInfo, rip: &str) {
+        self.critical_prompt = Some(CriticalPrompt {
+            remote_ip: rip.to_string(),
+            process_name: c.process_name.clone(),
+            app_path: c.app_path.clone(),
+            direction: c.direction.clone(),
+            shown_at: Instant::now(),
+        });
+        self.toast(
+            format!("Critical C2：{} → {rip}", c.process_name),
+            true,
+        );
     }
 
     fn live_risk_rows_newest_first(&self, min_level: RiskLevel) -> Vec<&LiveRiskEntry> {
@@ -278,10 +363,19 @@ impl SecurityViewState {
                         .as_deref()
                         .map(|d| format!(" · {d}"))
                         .unwrap_or_default();
+                    let age_str = intel_status
+                        .age_days
+                        .map(|d| format!(" · {d}d"))
+                        .unwrap_or_default();
+                    let hash_str = intel_status
+                        .feeds_sha256
+                        .as_deref()
+                        .map(|h| format!(" · SHA {}", short_hash(h)))
+                        .unwrap_or_default();
                     pill_badge_for(
                         ui,
                         &format!(
-                            "Threat IP: {} IP / {} CIDR{upd_str}",
+                            "Threat IP: {} IP / {} CIDR{upd_str}{age_str}{hash_str}",
                             intel_status.ip_count, intel_status.cidr_count
                         ),
                         if intel_status.update_recommended {
@@ -363,6 +457,17 @@ impl SecurityViewState {
                 ui.label(RichText::new(&intel_upd.message).color(col).size(11.0));
             }
 
+            if intel_status.update_recommended
+                && (intel_status.ip_count > 0 || intel_status.cidr_count > 0)
+            {
+                ui.add_space(2.0);
+                ui.label(
+                    RichText::new(s.sec_intel_stale)
+                        .color(p.warning)
+                        .size(11.0),
+                );
+            }
+
             if let Some((ref msg, is_err, _)) = self.feedback {
                 ui.add_space(2.0);
                 pill_badge_for(
@@ -375,6 +480,120 @@ impl SecurityViewState {
         });
 
         ui.add_space(6.0);
+
+        // Today's lightweight security summary
+        let watch_active = if self.watch.is_active() { 1u32 } else { 0 };
+        let deny_active = engine
+            .policy
+            .list_rules()
+            .into_iter()
+            .filter(|r| r.enabled && !r.is_expired() && r.action == "deny")
+            .count();
+        card_frame_for(p).show(ui, |ui| {
+            aligned_row(ui, 26.0, |ui| {
+                ui.label(
+                    RichText::new(format!("{} ({})", s.sec_summary_title, self.day_key))
+                        .strong()
+                        .size(12.5),
+                );
+                pill_badge_for(
+                    ui,
+                    &format!("{} {}", s.sec_summary_critical, self.day_critical_hits),
+                    if self.day_critical_hits > 0 {
+                        p.danger
+                    } else {
+                        p.text_muted
+                    },
+                    p.mode,
+                );
+                pill_badge_for(
+                    ui,
+                    &format!("{} {}", s.sec_summary_high, self.day_high_hits),
+                    if self.day_high_hits > 0 {
+                        p.orange
+                    } else {
+                        p.text_muted
+                    },
+                    p.mode,
+                );
+                pill_badge_for(
+                    ui,
+                    &format!("{} {}", s.sec_summary_new_proc, self.day_new_proc_hits),
+                    p.accent,
+                    p.mode,
+                );
+                pill_badge_for(
+                    ui,
+                    &format!("{} {watch_active}", s.sec_summary_watch),
+                    if watch_active > 0 { p.accent } else { p.text_muted },
+                    p.mode,
+                );
+                pill_badge_for(
+                    ui,
+                    &format!("{} {deny_active}", s.sec_summary_deny),
+                    if deny_active > 0 { p.danger } else { p.text_muted },
+                    p.mode,
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(s.sec_export_report).clicked() {
+                        match self.export_daily_report(engine, s) {
+                            Ok(path) => self.toast(format!("{}: {}", s.sec_export_ok, path.display()), false),
+                            Err(e) => self.toast(e, true),
+                        }
+                    }
+                });
+            });
+        });
+
+        ui.add_space(6.0);
+
+        let mut pending_sec_act: Option<SecAction> = None;
+
+        // Critical C2 one-click suggested block (still requires a click; never auto-enforces)
+        if let Some(prompt) = self.critical_prompt.clone() {
+            if prompt.shown_at.elapsed().as_secs() > 120 {
+                self.critical_prompt = None;
+            } else {
+                card_frame_for(p).show(ui, |ui| {
+                    aligned_row(ui, 30.0, |ui| {
+                        inline_icon(ui, IconKind::Alert, 16.0, p.danger);
+                        ui.label(
+                            RichText::new(format!(
+                                "{} {} → {}",
+                                s.sec_critical_banner, prompt.process_name, prompt.remote_ip
+                            ))
+                            .strong()
+                            .color(p.danger)
+                            .size(13.0),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button(s.sec_critical_dismiss).clicked() {
+                                self.critical_prompt = None;
+                            }
+                            if ui
+                                .button(
+                                    RichText::new(s.sec_critical_block_now)
+                                        .strong()
+                                        .color(p.danger),
+                                )
+                                .clicked()
+                            {
+                                pending_sec_act = Some(SecAction::BlockRule {
+                                    process: prompt.process_name.clone(),
+                                    app_path: prompt.app_path.clone(),
+                                    remote_ip: prompt.remote_ip.clone(),
+                                    direction: prompt.direction.clone(),
+                                });
+                                self.critical_prompt = None;
+                            }
+                        });
+                    });
+                });
+                ui.add_space(4.0);
+            }
+        }
+
+        ui.add_space(4.0);
 
         // Sub-tab switcher
         aligned_row(ui, 28.0, |ui| {
@@ -394,8 +613,6 @@ impl SecurityViewState {
             }
         });
         ui.add_space(4.0);
-
-        let mut pending_sec_act: Option<SecAction> = None;
 
         match self.sub_tab {
             SecuritySubTab::LiveRisk => {
@@ -482,10 +699,205 @@ impl SecurityViewState {
                     }
                     Err(e) => self.toast(e, true),
                 },
+                SecAction::TrustApp { app_path, process_name } => {
+                    self.trust_app(engine, &app_path, &process_name, s);
+                }
+                SecAction::TrustIp { ip } => {
+                    self.trust_ip(engine, &ip, s);
+                }
+                SecAction::BatchTrack(items) => {
+                    let mut ok = 0usize;
+                    for (app_path, process_name) in items {
+                        if self
+                            .start_track_app(&app_path, &process_name, sample_seq)
+                            .is_ok()
+                        {
+                            ok += 1;
+                        }
+                    }
+                    if ok > 0 {
+                        self.watch
+                            .ingest(sample_seq, live_conns, geo, &engine.security);
+                        self.toast(format!("{} ({ok})", s.sec_batch_track_ok), false);
+                    }
+                }
+                SecAction::BatchBlock(items) => {
+                    let mut n = 0usize;
+                    for (process, app_path, remote_ip, direction) in items {
+                        let dir = if direction.eq_ignore_ascii_case("IN") {
+                            "in"
+                        } else {
+                            "out"
+                        };
+                        let _ = engine.remember_rule(
+                            &process,
+                            &app_path,
+                            &remote_ip,
+                            dir,
+                            "deny",
+                            None,
+                            "security-guard-batch-block",
+                        );
+                        n += 1;
+                    }
+                    self.toast(format!("{} ({n})", s.sec_batch_block_ok), false);
+                }
+                SecAction::BatchClear(keys) => {
+                    for k in keys {
+                        self.live_risk_log.remove(&k);
+                        self.selected_risk_keys.remove(&k);
+                    }
+                    self.toast(s.sec_batch_clear_ok, false);
+                }
             }
         }
 
         ui_action
+    }
+
+    fn trust_app(
+        &mut self,
+        engine: &DesktopEngine,
+        app_path: &str,
+        process_name: &str,
+        s: &Strings,
+    ) {
+        let mut settings = load_geoip_settings();
+        let key = if !app_path.trim().is_empty() {
+            app_path.trim().to_string()
+        } else {
+            process_name.trim().to_string()
+        };
+        if key.is_empty() {
+            return;
+        }
+        let lower = key.to_ascii_lowercase();
+        if !settings
+            .trusted_apps
+            .iter()
+            .any(|a| a.eq_ignore_ascii_case(&lower))
+        {
+            settings.trusted_apps.push(lower);
+            save_geoip_settings(&settings);
+        }
+        engine.security.set_allowlist(TrustAllowlist::from_lists(
+            &settings.trusted_apps,
+            &settings.trusted_ips,
+        ));
+        // Soft-clear matching live risk rows.
+        self.live_risk_log.retain(|_, e| {
+            !(e.app_path.eq_ignore_ascii_case(app_path)
+                || e.process_name.eq_ignore_ascii_case(process_name))
+        });
+        self.toast(format!("{}: {key}", s.sec_trust_app_ok), false);
+    }
+
+    fn trust_ip(&mut self, engine: &DesktopEngine, ip: &str, s: &Strings) {
+        let cleaned = normalize_ip(ip);
+        if cleaned.is_empty() {
+            return;
+        }
+        let mut settings = load_geoip_settings();
+        if !settings
+            .trusted_ips
+            .iter()
+            .any(|a| normalize_ip(a) == cleaned)
+        {
+            settings.trusted_ips.push(cleaned.clone());
+            save_geoip_settings(&settings);
+        }
+        engine.security.set_allowlist(TrustAllowlist::from_lists(
+            &settings.trusted_apps,
+            &settings.trusted_ips,
+        ));
+        self.live_risk_log
+            .retain(|_, e| normalize_ip(&e.remote_ip) != cleaned);
+        self.toast(format!("{}: {cleaned}", s.sec_trust_ip_ok), false);
+    }
+
+    fn export_daily_report(
+        &self,
+        engine: &DesktopEngine,
+        s: &Strings,
+    ) -> Result<PathBuf, String> {
+        let dir = app_data_dir().join("reports");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let stamp = Local::now().format("%Y%m%d_%H%M%S");
+        let path = dir.join(format!("security_report_{stamp}.md"));
+
+        let mut md = String::new();
+        md.push_str(&format!("# NetTrafiq Security Report ({})\n\n", self.day_key));
+        md.push_str(&format!("- {}: {}\n", s.sec_summary_critical, self.day_critical_hits));
+        md.push_str(&format!("- {}: {}\n", s.sec_summary_high, self.day_high_hits));
+        md.push_str(&format!("- {}: {}\n", s.sec_summary_new_proc, self.day_new_proc_hits));
+        md.push_str(&format!(
+            "- {}: {}\n",
+            s.sec_summary_watch,
+            if self.watch.is_active() { 1 } else { 0 }
+        ));
+        let rules = engine.policy.list_rules();
+        let deny_n = rules
+            .iter()
+            .filter(|r| r.enabled && !r.is_expired() && r.action == "deny")
+            .count();
+        md.push_str(&format!("- {}: {deny_n}\n\n", s.sec_summary_deny));
+
+        md.push_str("## Live Risk (today log)\n\n");
+        md.push_str("| Time | Level | Process | Remote | Geo | Reasons |\n");
+        md.push_str("|---|---|---|---|---|---|\n");
+        for e in self.live_risk_rows_newest_first(RiskLevel::Medium) {
+            let (clock, _) = format_log_time(e.first_seen, e.last_seen);
+            let remote = format_endpoint(&e.remote_ip, e.remote_port);
+            let reasons = e.reasons.join("; ").replace('|', "/");
+            md.push_str(&format!(
+                "| {clock} | {:?} | {} | {remote} | {} | {reasons} |\n",
+                e.level, e.process_name, e.geo_label
+            ));
+        }
+
+        md.push_str("\n## Active Deny Policies\n\n");
+        for r in rules
+            .iter()
+            .filter(|r| r.enabled && !r.is_expired() && r.action == "deny")
+        {
+            md.push_str(&format!(
+                "- {} | {} | {} | {}\n",
+                r.process_name, r.app_path, r.remote_cidr, r.direction
+            ));
+        }
+
+        md.push_str("\n## Watch Session\n\n");
+        if self.watch.is_active() {
+            md.push_str(&format!(
+                "- active elapsed={:.0}s endpoints={} timeline={}\n",
+                self.watch.elapsed_secs(),
+                self.watch.endpoint_count(),
+                self.watch.timeline_newest_first().len()
+            ));
+        } else if let Some(last) = self.watch.recent_sessions().into_iter().next() {
+            md.push_str(&format!(
+                "- last session id={} kind={:?} status={:?}\n",
+                last.id, last.kind, last.status
+            ));
+        } else {
+            md.push_str("- (idle)\n");
+        }
+
+        // CSV sibling for spreadsheet tools (UTF-8 BOM).
+        let csv_path = dir.join(format!("security_report_{stamp}.csv"));
+        let mut csv = String::from("\u{FEFF}time,level,process,app_path,remote,geo,reasons\n");
+        for e in self.live_risk_rows_newest_first(RiskLevel::Medium) {
+            let (clock, _) = format_log_time(e.first_seen, e.last_seen);
+            let remote = format_endpoint(&e.remote_ip, e.remote_port);
+            let reasons = e.reasons.join("; ").replace('"', "'");
+            csv.push_str(&format!(
+                "\"{clock}\",\"{:?}\",\"{}\",\"{}\",\"{remote}\",\"{}\",\"{reasons}\"\n",
+                e.level, e.process_name, e.app_path, e.geo_label
+            ));
+        }
+        fs::write(&csv_path, csv).map_err(|e| e.to_string())?;
+        fs::write(&path, md).map_err(|e| e.to_string())?;
+        Ok(path)
     }
 
     fn draw_live_risk(
@@ -493,7 +905,7 @@ impl SecurityViewState {
         ui: &mut egui::Ui,
         _live_conns: &[ConnectionInfo],
         _geo: &GeoSnapshot,
-        _engine: &DesktopEngine,
+        engine: &DesktopEngine,
         _sample_seq: u64,
         p: ThemePalette,
         s: &Strings,
@@ -508,13 +920,71 @@ impl SecurityViewState {
         let mut clear_log = false;
         let mut show_medium = self.show_medium_risks;
         let log_empty = self.live_risk_log.is_empty();
-        let risky_rows: Vec<LiveRiskEntry> = self
+        let risky_keys: Vec<String> = self
             .live_risk_rows_newest_first(min_level)
             .into_iter()
-            .cloned()
+            .map(|e| {
+                format!(
+                    "{}|{}|{}",
+                    crate::watch::app_key_from(&e.app_path, &e.process_name),
+                    e.remote_ip,
+                    e.remote_port.unwrap_or(0)
+                )
+            })
             .collect();
-        let has_crit = risky_rows.iter().any(|e| e.level == RiskLevel::Critical);
-        let row_count = risky_rows.len();
+        // Prefer stable keys from the map itself.
+        let mut keyed: Vec<(String, LiveRiskEntry)> = self
+            .live_risk_log
+            .iter()
+            .filter(|(_, e)| e.level >= min_level)
+            .map(|(k, e)| (k.clone(), e.clone()))
+            .collect();
+        keyed.sort_by(|a, b| {
+            b.1.first_seen
+                .partial_cmp(&a.1.first_seen)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| b.1.level.cmp(&a.1.level))
+        });
+        let _ = risky_keys;
+        let has_crit = keyed.iter().any(|(_, e)| e.level == RiskLevel::Critical);
+        let row_count = keyed.len();
+        let selected_n = self.selected_risk_keys.len();
+
+        // Detection rule toggles (persisted)
+        card_frame_for(p).show(ui, |ui| {
+            ui.label(
+                RichText::new(s.sec_rules_title)
+                    .strong()
+                    .size(12.0)
+                    .color(p.text_secondary),
+            );
+            let mut cfg = engine.security.detection_config();
+            let mut changed = false;
+            ui.horizontal_wrapped(|ui| {
+                changed |= ui
+                    .checkbox(&mut cfg.rule_first_outbound, s.sec_rule_first_outbound)
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut cfg.rule_multi_target, s.sec_rule_multi_target)
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut cfg.rule_tunnel_ports, s.sec_rule_tunnel_ports)
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut cfg.rule_weak_signature, s.sec_rule_weak_signature)
+                    .changed();
+                changed |= ui
+                    .checkbox(&mut cfg.rule_parent_chain, s.sec_rule_parent_chain)
+                    .changed();
+            });
+            if changed {
+                let mut settings = load_geoip_settings();
+                settings.detection = cfg.clone();
+                save_geoip_settings(&settings);
+                engine.security.set_detection_config(cfg);
+            }
+        });
+        ui.add_space(4.0);
 
         card_frame_for(p).show(ui, |ui| {
             aligned_row(ui, 26.0, |ui| {
@@ -542,9 +1012,56 @@ impl SecurityViewState {
                     ui.checkbox(&mut show_medium, s.sec_include_medium);
                 });
             });
+
+            if selected_n > 0 {
+                ui.add_space(3.0);
+                aligned_row(ui, 26.0, |ui| {
+                    ui.label(
+                        RichText::new(format!("{}: {selected_n}", s.sec_batch_selected))
+                            .color(p.accent)
+                            .size(11.5),
+                    );
+                    if ui.button(s.sec_batch_track).clicked() {
+                        let items: Vec<(String, String)> = self
+                            .selected_risk_keys
+                            .iter()
+                            .filter_map(|k| self.live_risk_log.get(k))
+                            .map(|e| (e.app_path.clone(), e.process_name.clone()))
+                            .collect();
+                        *pending_sec_act = Some(SecAction::BatchTrack(items));
+                    }
+                    if ui
+                        .button(RichText::new(s.sec_batch_block).color(p.danger))
+                        .clicked()
+                    {
+                        let items: Vec<(String, String, String, String)> = self
+                            .selected_risk_keys
+                            .iter()
+                            .filter_map(|k| self.live_risk_log.get(k))
+                            .map(|e| {
+                                (
+                                    e.process_name.clone(),
+                                    e.app_path.clone(),
+                                    e.remote_ip.clone(),
+                                    e.direction.clone(),
+                                )
+                            })
+                            .collect();
+                        *pending_sec_act = Some(SecAction::BatchBlock(items));
+                    }
+                    if ui.button(s.sec_batch_clear).clicked() {
+                        let keys: Vec<String> = self.selected_risk_keys.iter().cloned().collect();
+                        *pending_sec_act = Some(SecAction::BatchClear(keys));
+                    }
+                    if ui.button(s.sec_batch_clear_sel).clicked() {
+                        self.selected_risk_keys.clear();
+                    }
+                });
+            }
+
             ui.add_space(4.0);
 
-            if risky_rows.is_empty() {
+            if keyed.is_empty() {
                 ui.label(RichText::new(s.sec_no_risky).color(p.success).size(12.0));
             } else {
                 let table_h = (ui.available_height() - 8.0).max(120.0);
@@ -562,21 +1079,23 @@ impl SecurityViewState {
                             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                             .min_scrolled_height(table_h)
                             .max_scroll_height(table_h)
+                            .column(Column::initial(28.0).at_least(24.0).clip(true).resizable(false))
                             .column(Column::initial(78.0).at_least(68.0).clip(true).resizable(true))
                             .column(Column::initial(76.0).at_least(62.0).clip(true).resizable(true))
                             .column(Column::initial(160.0).at_least(110.0).clip(true).resizable(true))
                             .column(Column::initial(160.0).at_least(115.0).clip(true).resizable(true))
                             .column(Column::initial(140.0).at_least(100.0).clip(true).resizable(true))
                             .column(Column::initial(240.0).at_least(140.0).clip(true).resizable(true))
-                            .column(Column::initial(220.0).at_least(180.0).clip(true).resizable(true))
+                            .column(Column::initial(280.0).at_least(200.0).clip(true).resizable(true))
                             .header(26.0, |mut header| {
                                 for h in [
+                                    "✓",
                                     s.col_time,
                                     s.col_risk,
                                     s.col_process,
                                     s.col_remote,
                                     s.col_location,
-                                    "Reason",
+                                    s.sec_col_reason,
                                     s.col_policy,
                                 ] {
                                     header.col(|ui| {
@@ -585,8 +1104,8 @@ impl SecurityViewState {
                                 }
                             })
                             .body(|body| {
-                                body.rows(25.0, risky_rows.len(), |mut row| {
-                                    let e = &risky_rows[row.index()];
+                                body.rows(28.0, keyed.len(), |mut row| {
+                                    let (key, e) = &keyed[row.index()];
                                     let remote_ep =
                                         format_endpoint(&e.remote_ip, e.remote_port);
                                     let proc_disp = match e.pid {
@@ -598,7 +1117,17 @@ impl SecurityViewState {
                                     } else {
                                         p.text_muted
                                     };
+                                    let mut selected = self.selected_risk_keys.contains(key);
 
+                                    row.col(|ui| {
+                                        if ui.checkbox(&mut selected, "").changed() {
+                                            if selected {
+                                                self.selected_risk_keys.insert(key.clone());
+                                            } else {
+                                                self.selected_risk_keys.remove(key);
+                                            }
+                                        }
+                                    });
                                     row.col(|ui| {
                                         let (clock, hover) = format_log_time(e.first_seen, e.last_seen);
                                         ui.add(
@@ -700,8 +1229,10 @@ impl SecurityViewState {
                                         }
                                         if ui
                                             .small_button(
-                                                RichText::new(s.btn_deny).color(p.danger),
+                                                RichText::new(s.sec_btn_suggest_block)
+                                                    .color(p.danger),
                                             )
+                                            .on_hover_text(s.sec_btn_suggest_block_hint)
                                             .clicked()
                                         {
                                             *pending_sec_act = Some(SecAction::BlockRule {
@@ -709,6 +1240,25 @@ impl SecurityViewState {
                                                 app_path: e.app_path.clone(),
                                                 remote_ip: e.remote_ip.clone(),
                                                 direction: e.direction.clone(),
+                                            });
+                                        }
+                                        if ui
+                                            .small_button(s.sec_btn_trust_app)
+                                            .on_hover_text(s.sec_btn_trust_app_hint)
+                                            .clicked()
+                                        {
+                                            *pending_sec_act = Some(SecAction::TrustApp {
+                                                app_path: e.app_path.clone(),
+                                                process_name: e.process_name.clone(),
+                                            });
+                                        }
+                                        if ui
+                                            .small_button(s.sec_btn_trust_ip)
+                                            .on_hover_text(s.sec_btn_trust_ip_hint)
+                                            .clicked()
+                                        {
+                                            *pending_sec_act = Some(SecAction::TrustIp {
+                                                ip: e.remote_ip.clone(),
                                             });
                                         }
                                         if let Some(pid) = e.pid {
@@ -735,6 +1285,7 @@ impl SecurityViewState {
         self.show_medium_risks = show_medium;
         if clear_log {
             self.live_risk_log.clear();
+            self.selected_risk_keys.clear();
         }
     }
 
@@ -1299,6 +1850,16 @@ enum SecAction {
         app_path: String,
         process_name: String,
     },
+    TrustApp {
+        app_path: String,
+        process_name: String,
+    },
+    TrustIp {
+        ip: String,
+    },
+    BatchTrack(Vec<(String, String)>),
+    BatchBlock(Vec<(String, String, String, String)>),
+    BatchClear(Vec<String>),
 }
 
 /// Unique live apps as (app_key, app_path, process_name), sorted by process name.

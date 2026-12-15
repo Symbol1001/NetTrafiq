@@ -2,7 +2,7 @@
 
 完全獨立的 **Windows 原生 GPU 桌面應用程式**（**100% 純 Rust + `egui`/`eframe` + Win32 IP Helper / Process API**），**零 Python、零 Node.js、零 WebView2 依賴**，單一可執行檔即可直接執行。
 
-授權：**[MIT](../LICENSE)** · 版本：`0.6.0` · 變更紀錄：[`../CHANGELOG.md`](../CHANGELOG.md)
+授權：**[MIT](../LICENSE)** · 版本：`0.6.1` · 變更紀錄：[`../CHANGELOG.md`](../CHANGELOG.md)
 
 ## 特色
 - **真正原生 Windows GPU 介面（告別 WebView2）**：
