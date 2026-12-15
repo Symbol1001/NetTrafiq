@@ -316,6 +316,33 @@ impl PolicyEngine {
             .unwrap_or(false)
     }
 
+    /// Active (enabled, not expired) Deny rules — what we expect mirrored as `NetTrafiq_*`.
+    pub fn active_deny_rules(&self) -> Vec<PolicyRule> {
+        self.list_rules()
+            .into_iter()
+            .filter(|r| r.enabled && !r.is_expired() && r.action.eq_ignore_ascii_case("deny"))
+            .collect()
+    }
+
+    /// Replace all Deny rows with `rules` (Allow/Ask kept). Used when Defender is source of truth.
+    pub fn replace_deny_rules(&self, rules: Vec<PolicyRule>) {
+        let deny_ids: Vec<String> = self
+            .list_rules()
+            .into_iter()
+            .filter(|r| r.action.eq_ignore_ascii_case("deny"))
+            .map(|r| r.id)
+            .collect();
+        for id in deny_ids {
+            let _ = self.delete_rule(&id);
+        }
+        for r in rules {
+            let mut r = r.normalize();
+            r.action = "deny".into();
+            r.enabled = true;
+            self.upsert_rule(r);
+        }
+    }
+
     pub fn evaluate(
         &self,
         process_name: &str,

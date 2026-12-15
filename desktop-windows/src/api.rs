@@ -1,7 +1,9 @@
 //! Embedded telemetry engine + direct in-memory UI snapshot + optional local HTTP API (127.0.0.1 only).
 
 use crate::collector::{NetworkSnapshot, WindowsCollector, ALL_INTERFACES};
-use crate::enforce::{EnforceSnapshot, WindowsWfpEnforceService};
+use crate::enforce::{
+    kill_tcp_connection, EnforceSnapshot, WindowsWfpEnforceService,
+};
 use crate::geoip::{normalize_ip, GeoDbStatus, GeoIpResolver, GeoLocation};
 use crate::geoip_download::{load_geoip_settings, save_geoip_settings};
 use crate::policy::{PolicyEngine, PolicyRule, PolicySummary};
@@ -112,16 +114,20 @@ impl DesktopEngine {
         let enforce = WindowsWfpEnforceService::from_env();
         let geoip = GeoIpResolver::start(None);
         let security = SecurityEngine::start();
-        // Windows default: always linked to Defender. Admin start ensures FW on + syncs Deny.
+        // Windows default: always linked to Defender.
+        // If NetTrafiq_* count ≠ policy Deny count, Defender wins (import into policy).
         if enforce.is_enabled() {
+            if let Some(msg) =
+                crate::enforce::reconcile_deny_policy_from_firewall(&policy, &enforce)
+            {
+                eprintln!("[nettrafiq] {msg}");
+            }
             let rules = policy.list_rules();
             if enforce.is_admin() {
+                // Ensure OS firewall on + re-apply Deny (idempotent with imported rules).
                 let _ = enforce.set_enabled(true, &rules);
-            } else {
-                for r in &rules {
-                    let _ = enforce.sync_rule(r);
-                }
             }
+            // Non-admin: policy may have been imported; Defender writes on deny via UAC.
         }
         let (today_rx, today_tx) = store.get_today_totals();
         store.prune_retention();
@@ -268,12 +274,17 @@ impl DesktopEngine {
         token
     }
 
+    /// Stop collector and flush DB. Does **not** clear `NetTrafiq_*` firewall rules
+    /// so Deny stays in effect after quit (rules are removed only on uninstall,
+    /// explicit「關閉連動」, or `NETTRAFIQ_ENFORCE=0` sync path).
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
-        if self.enforce.is_enabled() {
-            let _ = self.enforce.set_enabled(false, &[]);
-        }
         self.store.flush();
+    }
+
+    /// Same as [`Self::stop`] — kept for elevated-relaunch call sites.
+    pub fn stop_for_elevated_relaunch(&self) {
+        self.stop();
     }
 
     pub fn http_url(&self) -> Option<String> {
@@ -554,6 +565,17 @@ impl DesktopEngine {
         )
     }
 
+    pub fn require_admin_for_policy_edit(&self) -> Result<(), String> {
+        if self.enforce.is_admin() {
+            Ok(())
+        } else {
+            Err(
+                "需以系統管理員身分執行才能封鎖程式／IP 或修改防火牆政策。請至「提升權限」重啟為管理員。"
+                    .into(),
+            )
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn remember_rule(
         &self,
@@ -564,7 +586,8 @@ impl DesktopEngine {
         action: &str,
         ttl_sec: Option<i64>,
         note: &str,
-    ) -> (PolicyRule, EnforceSnapshot) {
+    ) -> Result<(PolicyRule, EnforceSnapshot), String> {
+        self.require_admin_for_policy_edit()?;
         let rule = self.policy.remember_connection(
             process_name,
             app_path,
@@ -574,27 +597,97 @@ impl DesktopEngine {
             ttl_sec,
             note,
         );
-        let enf = self.enforce.sync_rule(&rule);
-        (rule, enf)
+        let enf = self.enforce.sync_rule(&rule)?;
+        if rule.action.eq_ignore_ascii_case("deny") {
+            let _ = self.cut_matching_tcp(
+                &rule.app_path,
+                &rule.process_name,
+                app_wide_remote_filter(&rule.remote_cidr),
+            );
+        }
+        Ok((rule, enf))
     }
 
-    pub fn upsert_rule(&self, rule: PolicyRule) -> (PolicyRule, EnforceSnapshot) {
+    pub fn upsert_rule(&self, rule: PolicyRule) -> Result<(PolicyRule, EnforceSnapshot), String> {
+        self.require_admin_for_policy_edit()?;
         let saved = self.policy.upsert_rule(rule);
-        let enf = self.enforce.sync_rule(&saved);
-        (saved, enf)
+        let enf = self.enforce.sync_rule(&saved)?;
+        if saved.action.eq_ignore_ascii_case("deny") && saved.enabled && !saved.is_expired() {
+            let _ = self.cut_matching_tcp(
+                &saved.app_path,
+                &saved.process_name,
+                app_wide_remote_filter(&saved.remote_cidr),
+            );
+        }
+        Ok((saved, enf))
+    }
+
+    /// Kill IPv4 ESTABLISHED TCP matching app (and optional remote filter).
+    /// `remote_filter=None` means all remotes for that app (app-wide deny).
+    pub fn cut_matching_tcp(
+        &self,
+        app_path: &str,
+        process_name: &str,
+        remote_filter: Option<&str>,
+    ) -> usize {
+        let conns = {
+            let live = self.live.lock().unwrap();
+            live.latest
+                .as_ref()
+                .map(|s| s.connections.clone())
+                .unwrap_or_default()
+        };
+        let mut n = 0usize;
+        for c in conns {
+            if !c.proto.starts_with("TCP") || c.status != "ESTABLISHED" {
+                continue;
+            }
+            // SetTcpEntry is IPv4-only
+            if c.remote_addr.contains(':') && !c.remote_addr.contains('.') {
+                continue;
+            }
+            let app_ok = if !app_path.trim().is_empty() {
+                c.app_path.eq_ignore_ascii_case(app_path.trim())
+            } else if !process_name.trim().is_empty() {
+                c.process_name.eq_ignore_ascii_case(process_name.trim())
+            } else {
+                false
+            };
+            if !app_ok {
+                continue;
+            }
+            if let Some(filter) = remote_filter {
+                if !remote_addr_matches_filter(&c.remote_addr, filter) {
+                    continue;
+                }
+            }
+            if kill_tcp_connection(
+                &c.local_addr,
+                c.local_port,
+                &c.remote_addr,
+                c.remote_port,
+            )
+            .is_ok()
+            {
+                n += 1;
+            }
+        }
+        n
     }
 
     pub fn set_active_firewall(&self, enable: bool) -> Result<EnforceSnapshot, String> {
+        self.require_admin_for_policy_edit()?;
         let rules = self.policy.list_rules();
         self.enforce.set_enabled(enable, &rules)
     }
 
-    pub fn delete_rule(&self, id: &str) -> bool {
+    pub fn delete_rule(&self, id: &str) -> Result<bool, String> {
+        self.require_admin_for_policy_edit()?;
         if self.policy.delete_rule(id) {
             let _ = self.enforce.drop_rule(id);
-            true
+            Ok(true)
         } else {
-            false
+            Ok(false)
         }
     }
 
@@ -1094,7 +1187,7 @@ fn handle_request(engine: Arc<DesktopEngine>, mut req: tiny_http::Request) {
                     let ttl_sec = payload.get("ttl_sec").and_then(Value::as_i64);
                     let note = payload.get("note").and_then(Value::as_str).unwrap_or("");
 
-                    let (rule, enf) = engine.remember_rule(
+                    match engine.remember_rule(
                         process_name,
                         app_path,
                         remote_ip,
@@ -1102,18 +1195,24 @@ fn handle_request(engine: Arc<DesktopEngine>, mut req: tiny_http::Request) {
                         action,
                         ttl_sec,
                         note,
-                    );
-                    send_json(req, 200, json!({ "status": "saved", "rule": rule, "enforce": enf }));
+                    ) {
+                        Ok((rule, enf)) => send_json(
+                            req,
+                            200,
+                            json!({ "status": "saved", "rule": rule, "enforce": enf }),
+                        ),
+                        Err(e) => send_json(req, 403, json!({ "error": e })),
+                    }
                 }
                 "/api/v1/policy" => match serde_json::from_value::<PolicyRule>(payload) {
-                    Ok(r) => {
-                        let (saved, enf) = engine.upsert_rule(r);
-                        send_json(
+                    Ok(r) => match engine.upsert_rule(r) {
+                        Ok((saved, enf)) => send_json(
                             req,
                             200,
                             json!({ "status": "saved", "rule": saved, "enforce": enf }),
-                        );
-                    }
+                        ),
+                        Err(e) => send_json(req, 403, json!({ "error": e })),
+                    },
                     Err(_) => send_json(req, 400, json!({ "error": "invalid_rule" })),
                 },
                 "/api/v1/policy/evaluate" => {
@@ -1142,15 +1241,17 @@ fn handle_request(engine: Arc<DesktopEngine>, mut req: tiny_http::Request) {
         Method::Delete => {
             if let Some(id) = path.strip_prefix("/api/v1/policy/") {
                 let decoded = percent_decode(id);
-                if engine.delete_rule(&decoded) {
-                    let enf = engine.enforce.snapshot();
-                    send_json(
-                        req,
-                        200,
-                        json!({ "status": "deleted", "id": decoded, "enforce": enf }),
-                    );
-                } else {
-                    send_json(req, 404, json!({ "error": "rule_not_found" }));
+                match engine.delete_rule(&decoded) {
+                    Ok(true) => {
+                        let enf = engine.enforce.snapshot();
+                        send_json(
+                            req,
+                            200,
+                            json!({ "status": "deleted", "id": decoded, "enforce": enf }),
+                        );
+                    }
+                    Ok(false) => send_json(req, 404, json!({ "error": "rule_not_found" })),
+                    Err(e) => send_json(req, 403, json!({ "error": e })),
                 }
             } else {
                 send_json(req, 404, json!({ "error": "not_found" }));
@@ -1158,4 +1259,27 @@ fn handle_request(engine: Arc<DesktopEngine>, mut req: tiny_http::Request) {
         }
         _ => send_json(req, 405, json!({ "error": "method_not_allowed" })),
     }
+}
+
+fn app_wide_remote_filter(remote_cidr: &str) -> Option<&str> {
+    let c = remote_cidr.trim();
+    if c.is_empty() || c == "*" || c == "0.0.0.0/0" || c == "::/0" {
+        None
+    } else {
+        Some(c)
+    }
+}
+
+fn remote_addr_matches_filter(remote_addr: &str, filter: &str) -> bool {
+    let filter = filter.trim();
+    if filter.is_empty() || filter == "*" || filter == "0.0.0.0/0" || filter == "::/0" {
+        return true;
+    }
+    let ip = normalize_ip(remote_addr);
+    let base = filter
+        .split_once('/')
+        .map(|(a, _)| a)
+        .unwrap_or(filter)
+        .trim();
+    ip == base || ip == normalize_ip(base) || remote_addr == filter
 }

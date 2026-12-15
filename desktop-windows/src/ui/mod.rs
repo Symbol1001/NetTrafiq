@@ -1905,8 +1905,10 @@ impl NetTrafiqApp {
             let pub_ip = self.public_ip.snapshot();
             let checking = pub_ip.phase == PublicIpPhase::Checking;
             ui.add_space(4.0);
-            aligned_row(ui, 20.0, |ui| {
-                ui.spacing_mut().item_spacing.x = 5.0;
+            // Fixed-height row + Center Y so labels, separators, and the 8pt refresh
+            // glyph share one baseline strip (refresh allocates matching slot height).
+            aligned_row(ui, 22.0, |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
                 ui.label(
                     RichText::new(s.top_hostname)
                         .color(p.text_muted)
@@ -1919,7 +1921,7 @@ impl NetTrafiqApp {
                         .color(p.text_primary)
                         .size(11.5),
                 );
-                ui.separator();
+                telemetry_vsep(ui, p);
                 ui.label(
                     RichText::new(s.top_ip)
                         .color(p.text_muted)
@@ -1932,7 +1934,7 @@ impl NetTrafiqApp {
                         .color(p.rx)
                         .size(11.5),
                 );
-                ui.separator();
+                telemetry_vsep(ui, p);
                 ui.label(
                     RichText::new(s.top_internet_ip)
                         .color(p.text_muted)
@@ -1966,7 +1968,7 @@ impl NetTrafiqApp {
                 if checking {
                     ctx.request_repaint_after(Duration::from_millis(120));
                 }
-                ui.separator();
+                telemetry_vsep(ui, p);
                 ui.label(
                     RichText::new(s.top_os)
                         .color(p.text_muted)
@@ -2000,6 +2002,14 @@ impl NetTrafiqApp {
             .map(|snap| snap.interfaces.len())
             .unwrap_or(0);
         let alert_count = self.cached_frame.alerts.len();
+        let deny_rule_count = self
+            .control
+            .engine
+            .policy
+            .list_rules()
+            .into_iter()
+            .filter(|r| r.enabled && !r.is_expired() && r.action.eq_ignore_ascii_case("deny"))
+            .count();
 
         let (c2_hits, high_hits) = match &self.cached_frame.latest {
             Some(snap) => {
@@ -2041,8 +2051,12 @@ impl NetTrafiqApp {
         } else {
             None
         };
+        // Prefer "新N" for new-app alerts so the bare count is never mistaken for rule count.
+        // Otherwise show active Deny rules (what "防火牆政策" usually means).
         let pol_badge = if alert_count > 0 {
-            Some((alert_count.to_string(), p.warning))
+            Some((format!("{}{alert_count}", s.nav_policy_new_prefix), p.warning))
+        } else if deny_rule_count > 0 {
+            Some((deny_rule_count.to_string(), p.danger))
         } else {
             None
         };
@@ -2506,8 +2520,6 @@ impl NetTrafiqApp {
         ui.horizontal(|ui| {
             if let Some((ref msg, _)) = self.status_toast {
                 pill_badge_for(ui, msg, p.success, p.mode);
-            } else {
-                ui.label(RichText::new(s.statusbar_engine).color(p.text_muted).size(11.0));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
@@ -2711,9 +2723,6 @@ impl eframe::App for NetTrafiqApp {
                                 Some(SecurityUiAction::OpenOfflineDownloads) => {
                                     self.open_offline_downloads_modal();
                                 }
-                                Some(SecurityUiAction::OpenElevation) => {
-                                    self.active_tab = MainTab::Elevation;
-                                }
                                 None => {}
                             }
                         }
@@ -2741,7 +2750,7 @@ impl eframe::App for NetTrafiqApp {
                         }
                         MainTab::Elevation => {
                             if self.elevation_view.show(ui, &self.control.engine, p, s) {
-                                self.control.quit_app();
+                                self.control.quit_for_elevated_relaunch();
                             }
                         }
                     }
@@ -2877,20 +2886,34 @@ fn draw_sidebar_nav_item(
     resp.clicked()
 }
 
-/// Compact spinning refresh control for opt-in Public IP probe (6pt glyph).
+/// Centered hairline divider for the top telemetry strip (matches text Y center).
+fn telemetry_vsep(ui: &mut egui::Ui, p: ThemePalette) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(7.0, 14.0), egui::Sense::hover());
+    let x = rect.center().x;
+    let y = rect.center().y;
+    ui.painter().line_segment(
+        [Pos2::new(x, y - 5.0), Pos2::new(x, y + 5.0)],
+        Stroke::new(1.0_f32, p.border_subtle),
+    );
+}
+
+/// Compact spinning refresh control for opt-in Public IP probe (8pt glyph).
+/// Layout slot matches the telemetry row height so the glyph centers on the text Y axis.
 fn draw_spinning_refresh_button(
     ui: &mut egui::Ui,
     spinning: bool,
     accent: Color32,
     hover: &str,
 ) -> egui::Response {
-    let size = Vec2::splat(6.0);
+    // Slot ≈ label line height; glyph itself stays 8pt inside the slot.
+    let slot = Vec2::new(14.0, 14.0);
+    let glyph = 8.0_f32;
     let sense = if spinning {
         egui::Sense::hover()
     } else {
         egui::Sense::click()
     };
-    let (rect, resp) = ui.allocate_exact_size(size, sense);
+    let (rect, resp) = ui.allocate_exact_size(slot, sense);
     let hovered = resp.hovered();
     let col = if spinning {
         accent
@@ -2902,7 +2925,7 @@ fn draw_spinning_refresh_button(
     };
 
     let center = rect.center();
-    let r = (rect.width().min(rect.height()) * 0.42).max(2.0);
+    let r = (glyph * 0.42).max(2.0);
     let painter = ui.painter();
     let angle = if spinning {
         (ui.input(|i| i.time) as f32) * 6.0

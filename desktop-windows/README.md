@@ -2,13 +2,13 @@
 
 完全獨立的 **Windows 原生 GPU 桌面應用程式**（**100% 純 Rust + `egui`/`eframe` + Win32 IP Helper / Process API**），**零 Python、零 Node.js、零 WebView2 依賴**，單一可執行檔即可直接執行。
 
-授權：**[MIT](../LICENSE)** · 版本：`0.6.2` · 變更紀錄：[`../CHANGELOG.md`](../CHANGELOG.md)
+授權：**[MIT](../LICENSE)** · 版本：`0.6.3` · 變更紀錄：[`../CHANGELOG.md`](../CHANGELOG.md)
 
 ## 特色
 - **真正原生 Windows GPU 介面（告別 WebView2）**：
   - 移除 WebView2 與網頁殼層，UI 直接從記憶體零拷貝讀取採集引擎資料，低記憶體佔用且無 DOM 閃爍。
   - **現代化 App Shell 介面、炭黑深色／白天雙主題與四國語言即時切換**：
-    - 採用左側分組導覽側邊欄（即時監控／安全防護）搭配純向量 GPU 圖示、左側色條 KPI 卡片與視窗彈出背景遮罩（Modal Scrim）；頂部採兩列配置，主機資訊以獨立的 **`Hostname: xxx | LAN IP: xxx | Public IP: - | OS: xxx`** 資訊列呈現（Public IP 預設不探測，點 6pt 旋轉圖標才查詢），即使縮至最小視窗寬度（`980px`）也絕不重疊。
+    - 採用左側分組導覽側邊欄（即時監控／安全防護）搭配純向量 GPU 圖示、左側色條 KPI 卡片與視窗彈出背景遮罩（Modal Scrim）；頂部採兩列配置，主機資訊以獨立的 **`Hostname: xxx | LAN IP: xxx | Public IP: - | OS: xxx`** 資訊列呈現（Public IP 預設不探測，點 8pt 旋轉圖標才查詢），即使縮至最小視窗寬度（`980px`）也絕不重疊。
     - 支援 **炭黑石墨深色模式（Dark）**（中性低彩度 Windows Fluent / Linear 風格，無高飽和霓虹刺眼感）與 **白天模式（Light）** 一鍵即時切換（全介面、世界地圖、即時波形、歷史圖表與桌面懸浮網速條同步套用，雙模式皆符合 WCAG AA 對比標準），並自動持久化至 `%LOCALAPPDATA%\NetTrafiq\settings.json`。
     - 支援 **繁體中文（zh-TW）／简体中文（zh-CN）／English（en）／日本語（ja）** 四國語言免重啟即時切換（內建 Windows 中日文字型 fallback 堆疊）。
     - 全頁式資料表格統一規範：**表頭與資料一致靠左對齊**、所有欄位均可自由拖曳拉寬（超過視窗自動啟用水平捲動）、表格寬度自動撐滿並跟隨視窗縮放（無多餘雙層外框），且所有同行按鈕、下拉選單、標籤與輸入框均嚴格對齊 Y 軸。
@@ -25,7 +25,7 @@
       - **基線差異（Baseline Diff）**：鎖定目前連線為乾淨基線，只列出監看期間新出現的連網程式與陌生外連。
       - **單一應用（App Track）**：選擇程式後完整記錄其外連、埠口、地理／ISP、風險原因與事件時間軸；可從即時風險或即時連線一鍵進入。
     - 監看資料寫入 `%LOCALAPPDATA%\NetTrafiq\watch.db`；端點與時間軸可匯出 UTF-8 BOM CSV；表格欄位皆可拖曳拉寬。
-  - **Defender 連動與提權切換**：Windows 預設將 `Deny` 政策同步為 **Windows Defender Firewall** 的 `NetTrafiq_*` 規則（應用程式路徑 + 遠端 IP/CIDR）；政策頁只顯示連動／系統防火牆狀態（無需勾選啟用）。管理員啟動會檢查並嘗試開啟系統防火牆；非管理員可至「提升權限」以 UAC 同步規則或整支重啟為管理員。結束程式時清除 `NetTrafiq_*`。除錯可設 `NETTRAFIQ_ENFORCE=0` 關閉連動。
+  - **Defender 連動與提權切換**：Windows 預設將 `Deny` 政策同步為 **Windows Defender Firewall** 的 `NetTrafiq_*` 規則（應用程式路徑 + 遠端 IP/CIDR）；政策頁只顯示連動／系統防火牆狀態（無需勾選啟用）。管理員啟動會檢查並嘗試開啟系統防火牆；非管理員僅可監看；封鎖／修改防火牆政策需至「提升權限」以管理員重啟。**結束程式後仍保留** `NetTrafiq_*`（卸載或關閉連動時才清除）。啟動時若 `NetTrafiq_*` 數量與本機 Deny 紀錄不一致，**以防火牆規則為準**匯入政策庫。除錯可設 `NETTRAFIQ_ENFORCE=0` 關閉連動。
   - **完整單機監控分頁**：總覽與世界地圖、即時連線明細、網卡介面、SQLite 歷史流量統計（逐時／逐日／逐月長條圖）、防火牆政策與新程式提醒。
 - **純 Win32 API 零子行程採集**：
   - 網卡與 64 位元流量計數：`GetIfTable2` + `GetAdaptersAddresses`（以 `InterfaceLuid` 關聯，自動排除 NDIS Filter 重複計數）。
@@ -44,7 +44,7 @@
   - 資料儲存於 `%LOCALAPPDATA%\NetTrafiq\`（`traffic.db`、`policy.db`、`watch.db`、`settings.json`、`origin.json`、`geoip\*.mmdb`、`threat_intel\*.txt`、`exports\*.csv`；若偵測到舊版 `%LOCALAPPDATA%\netmon-desktop\` 會自動移轉既有資料庫）。
   - **本機 REST API 預設關閉**（`127.0.0.1:8765`）；於「檢視」選單勾選或設 `NETTRAFIQ_HTTP=1` 啟用。啟用後除 `/api/v1/health` 外需 Bearer／`X-NetTrafiq-Token`（權杖檔預設僅目前使用者可讀寫）。
   - 主題可跟隨 Windows「應用程式深淺色」；縮至系統匣且未開懸浮條時停止 GPU 重繪，採集維持約 1 秒一次。
-- **防火牆執行層**：內建 `WindowsWfpEnforceService`，預設連動 Defender（`Deny` → `NetTrafiq_*`）。寫入防火牆／中斷 TCP／結束程序需管理員進程或短生命週期 UAC 幫手；`SetTcpEntry` 僅 IPv4 TCP。結束時清除 `NetTrafiq_*`。`native/` 預留未來 WFP Callout。
+- **防火牆執行層**：內建 `WindowsWfpEnforceService`，預設連動 Defender（`Deny` → `NetTrafiq_*`）。寫入防火牆／中斷 TCP／結束程序需管理員進程或短生命週期 UAC 幫手；`SetTcpEntry` 僅 IPv4 TCP。結束後保留 `NetTrafiq_*`（卸載／關閉連動才清除）。`native/` 預留未來 WFP Callout。
 - **發行／安裝**：`.\pack.ps1` 產出可攜式 exe／ZIP，若設定 `NETTRAFIQ_SIGN_CERT` 會以 `signtool` 做時間戳 Authenticode 簽章；同目錄附 `install.ps1`／`uninstall.ps1`（卸載會嘗試清掉防火牆規則與捷徑）。
 
 ## Authenticode 程式碼簽章（發行用）

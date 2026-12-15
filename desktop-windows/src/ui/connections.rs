@@ -98,6 +98,7 @@ impl ConnectionsViewState {
         p: ThemePalette,
         s: &Strings,
     ) -> Option<ConnectionsUiAction> {
+        let is_admin = engine.enforce.is_admin();
         if let Some((_, ts)) = &self.status_message {
             if ts.elapsed().as_secs_f32() > 3.5 {
                 self.status_message = None;
@@ -465,7 +466,11 @@ impl ConnectionsViewState {
                                     ui.close_menu();
                                 }
                                 ui.separator();
-                                if ui.button(s.ctx_allow_perm).clicked() {
+                                let allow_perm = ui.add_enabled(is_admin, egui::Button::new(s.ctx_allow_perm));
+                                if !is_admin {
+                                    allow_perm.clone().on_hover_text(s.pol_need_admin_edit);
+                                }
+                                if allow_perm.clicked() {
                                     *action_slot = Some(RowAction::SavePolicy {
                                         process: c.process_name.clone(),
                                         app_path: c.app_path.clone(),
@@ -476,7 +481,11 @@ impl ConnectionsViewState {
                                     });
                                     ui.close_menu();
                                 }
-                                if ui.button(s.ctx_allow_15m).clicked() {
+                                let allow_15 = ui.add_enabled(is_admin, egui::Button::new(s.ctx_allow_15m));
+                                if !is_admin {
+                                    allow_15.clone().on_hover_text(s.pol_need_admin_edit);
+                                }
+                                if allow_15.clicked() {
                                     *action_slot = Some(RowAction::SavePolicy {
                                         process: c.process_name.clone(),
                                         app_path: c.app_path.clone(),
@@ -487,7 +496,28 @@ impl ConnectionsViewState {
                                     });
                                     ui.close_menu();
                                 }
-                                if ui.button(s.ctx_deny_perm).clicked() {
+                                let deny_app =
+                                    ui.add_enabled(is_admin, egui::Button::new(s.ctx_deny_perm));
+                                if !is_admin {
+                                    deny_app.clone().on_hover_text(s.pol_need_admin_edit);
+                                }
+                                if deny_app.clicked() {
+                                    *action_slot = Some(RowAction::SavePolicy {
+                                        process: c.process_name.clone(),
+                                        app_path: c.app_path.clone(),
+                                        remote_ip: "*".into(),
+                                        direction: c.direction.clone(),
+                                        action: "deny".into(),
+                                        ttl: None,
+                                    });
+                                    ui.close_menu();
+                                }
+                                let deny_ip =
+                                    ui.add_enabled(is_admin, egui::Button::new(s.ctx_deny_ip));
+                                if !is_admin {
+                                    deny_ip.clone().on_hover_text(s.pol_need_admin_edit);
+                                }
+                                if deny_ip.clicked() {
                                     *action_slot = Some(RowAction::SavePolicy {
                                         process: c.process_name.clone(),
                                         app_path: c.app_path.clone(),
@@ -663,10 +693,18 @@ impl ConnectionsViewState {
                                         process_name: c.process_name.clone(),
                                     });
                                 }
-                                if ui
-                                    .small_button(RichText::new(s.btn_allow).color(p.success).size(10.5))
-                                    .clicked()
-                                {
+                                let allow_btn = ui.add_enabled(
+                                    is_admin,
+                                    egui::Button::new(
+                                        RichText::new(s.btn_allow).color(p.success).size(10.5),
+                                    ),
+                                );
+                                allow_btn.clone().on_hover_text(if is_admin {
+                                    s.btn_allow
+                                } else {
+                                    s.pol_need_admin_edit
+                                });
+                                if allow_btn.clicked() {
                                     pending_action = Some(RowAction::SavePolicy {
                                         process: c.process_name.clone(),
                                         app_path: c.app_path.clone(),
@@ -676,10 +714,39 @@ impl ConnectionsViewState {
                                         ttl: None,
                                     });
                                 }
-                                if ui
-                                    .small_button(RichText::new(s.btn_deny).color(p.danger).size(10.5))
-                                    .clicked()
-                                {
+                                let deny_btn = ui.add_enabled(
+                                    is_admin,
+                                    egui::Button::new(
+                                        RichText::new(s.btn_deny).color(p.danger).size(10.5),
+                                    ),
+                                );
+                                deny_btn.clone().on_hover_text(if is_admin {
+                                    s.ctx_deny_perm
+                                } else {
+                                    s.pol_need_admin_edit
+                                });
+                                if deny_btn.clicked() {
+                                    pending_action = Some(RowAction::SavePolicy {
+                                        process: c.process_name.clone(),
+                                        app_path: c.app_path.clone(),
+                                        remote_ip: "*".into(),
+                                        direction: c.direction.clone(),
+                                        action: "deny".into(),
+                                        ttl: None,
+                                    });
+                                }
+                                let deny_ip_btn = ui.add_enabled(
+                                    is_admin,
+                                    egui::Button::new(
+                                        RichText::new(s.btn_deny_ip).color(p.warning).size(10.5),
+                                    ),
+                                );
+                                deny_ip_btn.clone().on_hover_text(if is_admin {
+                                    s.ctx_deny_ip
+                                } else {
+                                    s.pol_need_admin_edit
+                                });
+                                if deny_ip_btn.clicked() {
                                     pending_action = Some(RowAction::SavePolicy {
                                         process: c.process_name.clone(),
                                         app_path: c.app_path.clone(),
@@ -720,7 +787,12 @@ impl ConnectionsViewState {
                     ttl,
                 } => {
                     let dir = if direction.eq_ignore_ascii_case("IN") { "in" } else { "out" };
-                    let _ = engine.remember_rule(
+                    let scope = if remote_ip == "*" || remote_ip.is_empty() {
+                        "app"
+                    } else {
+                        remote_ip.as_str()
+                    };
+                    match engine.remember_rule(
                         &process,
                         &app_path,
                         &remote_ip,
@@ -728,8 +800,10 @@ impl ConnectionsViewState {
                         &action,
                         ttl,
                         "native-ui-quick-action",
-                    );
-                    self.toast(format!("{process} ({action})"));
+                    ) {
+                        Ok(_) => self.toast(format!("{process} ({action} {scope})")),
+                        Err(e) => self.toast(e),
+                    }
                 }
                 RowAction::KillTcp {
                     local_addr,

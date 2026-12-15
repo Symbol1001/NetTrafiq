@@ -41,19 +41,25 @@ impl PolicyViewState {
         s: &Strings,
     ) {
         let (summary, rules, enforce) = engine.policy_overview();
+        let is_admin = enforce.is_admin;
 
         // Top status: always linked to Defender unless NETTRAFIQ_ENFORCE=0 (no enable checkbox)
         aligned_row(ui, 28.0, |ui| {
             let mode_col = if enforce.enforce_enabled { p.success } else { p.accent };
             let mode_txt = if enforce.enforce_enabled {
-                format!("{} ({})", s.pol_active_fw, enforce.applied_rules)
+                s.pol_active_fw
             } else {
-                s.pol_record_only.to_string()
+                s.pol_record_only
             };
-            pill_badge_for(ui, &mode_txt, mode_col, p.mode);
+            pill_badge_for(ui, mode_txt, mode_col, p.mode);
 
-            if !enforce.is_admin {
+            if !is_admin {
                 pill_badge_for(ui, s.sec_non_admin, p.warning, p.mode);
+                ui.label(
+                    RichText::new(s.pol_need_admin_edit)
+                        .color(p.warning)
+                        .size(11.0),
+                );
             }
             if !enforce.windows_firewall_on {
                 ui.add(
@@ -68,10 +74,18 @@ impl PolicyViewState {
                 .on_hover_text(s.pol_fw_os_off_hint);
             }
 
+            // Explicit labels: policy DB rules ≠ Windows Firewall NetTrafiq_* count ≠ seen apps.
             ui.label(
                 RichText::new(format!(
-                    "Rules: {} ({}) · Seen: {}",
-                    summary.rules_total, summary.rules_active, summary.seen_apps
+                    "{} {}（{} {}）· {} {} · {} {}",
+                    s.pol_stats_policy,
+                    summary.rules_total,
+                    s.pol_stats_active,
+                    summary.rules_active,
+                    s.pol_stats_firewall,
+                    enforce.applied_rules,
+                    s.pol_stats_seen,
+                    summary.seen_apps
                 ))
                 .color(p.text_secondary)
                 .size(12.0),
@@ -114,20 +128,36 @@ impl PolicyViewState {
                             ui.label(RichText::new(&a.direction).monospace().color(p.accent).size(11.0));
                             ui.label(RichText::new(&a.remote_addr).monospace().color(p.text_muted).size(11.0));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.small_button(RichText::new(s.btn_deny).color(p.danger)).clicked() {
-                                    let _ = engine.remember_rule(
+                                let deny = ui.add_enabled(
+                                    is_admin,
+                                    egui::Button::new(RichText::new(s.btn_deny).color(p.danger)).small(),
+                                );
+                                if !is_admin {
+                                    deny.clone().on_hover_text(s.pol_need_admin_edit);
+                                }
+                                if deny.clicked() {
+                                    self.feedback = Some(match engine.remember_rule(
                                         &a.process_name,
                                         &a.app_path,
-                                        &a.remote_addr,
+                                        "*",
                                         if a.direction.eq_ignore_ascii_case("IN") { "in" } else { "out" },
                                         "deny",
                                         None,
                                         "alert-quick-deny",
-                                    );
-                                    self.feedback = Some(format!("Denied {}", a.process_name));
+                                    ) {
+                                        Ok(_) => format!("Denied app {}", a.process_name),
+                                        Err(e) => e,
+                                    });
                                 }
-                                if ui.small_button(RichText::new("15m").color(p.warning)).clicked() {
-                                    let _ = engine.remember_rule(
+                                let a15 = ui.add_enabled(
+                                    is_admin,
+                                    egui::Button::new(RichText::new("15m").color(p.warning)).small(),
+                                );
+                                if !is_admin {
+                                    a15.clone().on_hover_text(s.pol_need_admin_edit);
+                                }
+                                if a15.clicked() {
+                                    self.feedback = Some(match engine.remember_rule(
                                         &a.process_name,
                                         &a.app_path,
                                         &a.remote_addr,
@@ -135,11 +165,20 @@ impl PolicyViewState {
                                         "allow",
                                         Some(900),
                                         "alert-quick-allow-15m",
-                                    );
-                                    self.feedback = Some(format!("Allowed 15m: {}", a.process_name));
+                                    ) {
+                                        Ok(_) => format!("Allowed 15m: {}", a.process_name),
+                                        Err(e) => e,
+                                    });
                                 }
-                                if ui.small_button(RichText::new(s.btn_allow).color(p.success)).clicked() {
-                                    let _ = engine.remember_rule(
+                                let allow = ui.add_enabled(
+                                    is_admin,
+                                    egui::Button::new(RichText::new(s.btn_allow).color(p.success)).small(),
+                                );
+                                if !is_admin {
+                                    allow.clone().on_hover_text(s.pol_need_admin_edit);
+                                }
+                                if allow.clicked() {
+                                    self.feedback = Some(match engine.remember_rule(
                                         &a.process_name,
                                         &a.app_path,
                                         &a.remote_addr,
@@ -147,8 +186,10 @@ impl PolicyViewState {
                                         "allow",
                                         None,
                                         "alert-quick-allow",
-                                    );
-                                    self.feedback = Some(format!("Allowed {}", a.process_name));
+                                    ) {
+                                        Ok(_) => format!("Allowed {}", a.process_name),
+                                        Err(e) => e,
+                                    });
                                 }
                             });
                         });
@@ -204,10 +245,14 @@ impl PolicyViewState {
                             ui.selectable_value(&mut self.new_action, "deny".into(), "deny");
                             ui.selectable_value(&mut self.new_action, "ask".into(), "ask");
                         });
-                    if ui
-                        .add_sized([92.0, CTRL_H], egui::Button::new(s.pol_save_rule))
-                        .clicked()
-                    {
+                    let save = ui.add_enabled(
+                        is_admin,
+                        egui::Button::new(s.pol_save_rule).min_size(egui::vec2(92.0, CTRL_H)),
+                    );
+                    if !is_admin {
+                        save.clone().on_hover_text(s.pol_need_admin_edit);
+                    }
+                    if save.clicked() {
                         if self.new_process.trim().is_empty() && self.new_app_path.trim().is_empty() {
                             self.feedback = Some("Process name or path required".into());
                         } else {
@@ -225,12 +270,16 @@ impl PolicyViewState {
                                 note: self.new_note.trim().into(),
                                 enabled: true,
                             };
-                            let _ = engine.upsert_rule(rule);
-                            self.feedback = Some("Rule saved".into());
-                            self.new_process.clear();
-                            self.new_app_path.clear();
-                            self.new_cidr = "*".into();
-                            self.new_note.clear();
+                            self.feedback = Some(match engine.upsert_rule(rule) {
+                                Ok(_) => "Rule saved".into(),
+                                Err(e) => e,
+                            });
+                            if self.feedback.as_deref() == Some("Rule saved") {
+                                self.new_process.clear();
+                                self.new_app_path.clear();
+                                self.new_cidr = "*".into();
+                                self.new_note.clear();
+                            }
                         }
                     }
                 },
@@ -345,15 +394,20 @@ impl PolicyViewState {
                                 .on_hover_text(&r.note);
                             });
                             row.col(|ui| {
-                                let mut enabled = r.enabled;
-                                if ui.checkbox(&mut enabled, s.pol_enabled).changed() {
-                                    let mut updated = r.clone();
-                                    updated.enabled = enabled;
-                                    to_toggle = Some(updated);
-                                }
-                                if ui.small_button(RichText::new(s.pol_delete).color(p.danger)).clicked() {
-                                    to_delete = Some(r.id.clone());
-                                }
+                                ui.add_enabled_ui(is_admin, |ui| {
+                                    let mut enabled = r.enabled;
+                                    if ui.checkbox(&mut enabled, s.pol_enabled).changed() {
+                                        let mut updated = r.clone();
+                                        updated.enabled = enabled;
+                                        to_toggle = Some(updated);
+                                    }
+                                    if ui
+                                        .small_button(RichText::new(s.pol_delete).color(p.danger))
+                                        .clicked()
+                                    {
+                                        to_delete = Some(r.id.clone());
+                                    }
+                                });
                             });
                         });
                     });
@@ -361,10 +415,15 @@ impl PolicyViewState {
             });
 
         if let Some(updated) = to_toggle {
-            let _ = engine.upsert_rule(updated);
+            if let Err(e) = engine.upsert_rule(updated) {
+                self.feedback = Some(e);
+            }
         }
         if let Some(id) = to_delete {
-            let _ = engine.delete_rule(&id);
+            match engine.delete_rule(&id) {
+                Ok(_) => {}
+                Err(e) => self.feedback = Some(e),
+            }
         }
     }
 }

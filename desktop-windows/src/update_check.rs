@@ -327,7 +327,7 @@ mod tests {
 
     #[test]
     fn newer_versions() {
-        assert!(is_newer("0.6.2", "0.6.1"));
+        assert!(is_newer("0.6.3", "0.6.2"));
         assert!(is_newer("v0.7.0", "0.6.9"));
         assert!(!is_newer("0.6.1", "0.6.1"));
         assert!(!is_newer("0.6.0", "0.6.1"));
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn normalize_strips_v() {
-        assert_eq!(normalize_tag("v0.6.2"), "0.6.2");
+        assert_eq!(normalize_tag("v0.6.3"), "0.6.3");
         assert_eq!(normalize_tag("V1.2.3"), "1.2.3");
     }
 }

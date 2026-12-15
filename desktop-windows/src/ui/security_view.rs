@@ -51,6 +51,7 @@ struct LiveRiskEntry {
 pub enum SecuritySubTab {
     LiveRisk,
     WatchMode,
+    TrustedList,
 }
 
 pub struct SecurityViewState {
@@ -111,7 +112,6 @@ impl Default for SecurityViewState {
 
 pub enum SecurityUiAction {
     OpenOfflineDownloads,
-    OpenElevation,
 }
 
 impl SecurityViewState {
@@ -339,7 +339,7 @@ impl SecurityViewState {
         p: ThemePalette,
         s: &Strings,
     ) -> Option<SecurityUiAction> {
-        let mut ui_action: Option<SecurityUiAction> = None;
+        let ui_action: Option<SecurityUiAction> = None;
 
         if let Some((_, _, ts)) = &self.feedback {
             if ts.elapsed().as_secs_f32() > 5.0 {
@@ -410,13 +410,6 @@ impl SecurityViewState {
                     );
                 } else {
                     pill_badge_for(ui, s.sec_non_admin, p.warning, p.mode);
-                    if ui
-                        .small_button(RichText::new(s.elev_goto).color(p.accent))
-                        .on_hover_text(s.elev_goto_hint)
-                        .clicked()
-                    {
-                        ui_action = Some(SecurityUiAction::OpenElevation);
-                    }
                 }
 
                 if self.watch.is_active() {
@@ -558,14 +551,18 @@ impl SecurityViewState {
                             if ui.button(s.sec_critical_dismiss).clicked() {
                                 self.critical_prompt = None;
                             }
-                            if ui
-                                .button(
+                            let crit_block = ui.add_enabled(
+                                is_admin,
+                                egui::Button::new(
                                     RichText::new(s.sec_critical_block_now)
                                         .strong()
                                         .color(p.danger),
-                                )
-                                .clicked()
-                            {
+                                ),
+                            );
+                            if !is_admin {
+                                crit_block.clone().on_hover_text(s.pol_need_admin_edit);
+                            }
+                            if crit_block.clicked() {
                                 pending_sec_act = Some(SecAction::BlockRule {
                                     process: prompt.process_name.clone(),
                                     app_path: prompt.app_path.clone(),
@@ -587,6 +584,7 @@ impl SecurityViewState {
         aligned_row(ui, 28.0, |ui| {
             let live_sel = self.sub_tab == SecuritySubTab::LiveRisk;
             let watch_sel = self.sub_tab == SecuritySubTab::WatchMode;
+            let trust_sel = self.sub_tab == SecuritySubTab::TrustedList;
             if ui
                 .selectable_label(live_sel, s.sec_tab_live_risk)
                 .clicked()
@@ -598,6 +596,12 @@ impl SecurityViewState {
                 .clicked()
             {
                 self.sub_tab = SecuritySubTab::WatchMode;
+            }
+            if ui
+                .selectable_label(trust_sel, s.sec_tab_trust)
+                .clicked()
+            {
+                self.sub_tab = SecuritySubTab::TrustedList;
             }
         });
         ui.add_space(4.0);
@@ -612,11 +616,23 @@ impl SecurityViewState {
                     sample_seq,
                     p,
                     s,
+                    is_admin,
                     &mut pending_sec_act,
                 );
             }
             SecuritySubTab::WatchMode => {
-                self.draw_watch_mode(ui, live_conns, sample_seq, p, s, &mut pending_sec_act);
+                self.draw_watch_mode(
+                    ui,
+                    live_conns,
+                    sample_seq,
+                    p,
+                    s,
+                    is_admin,
+                    &mut pending_sec_act,
+                );
+            }
+            SecuritySubTab::TrustedList => {
+                self.draw_trusted_list(ui, engine, p, s);
             }
         }
 
@@ -638,7 +654,7 @@ impl SecurityViewState {
                     } else {
                         "out"
                     };
-                    let (_, enf) = engine.remember_rule(
+                    match engine.remember_rule(
                         &process,
                         &app_path,
                         &remote_ip,
@@ -646,13 +662,19 @@ impl SecurityViewState {
                         "deny",
                         None,
                         "security-guard-block",
-                    );
-                    let msg = if enf.enforce_enabled {
-                        format!("Blocked & synced to Windows Firewall: {process} -> {remote_ip}")
-                    } else {
-                        format!("Saved deny rule: {process} -> {remote_ip}")
-                    };
-                    self.toast(msg, false);
+                    ) {
+                        Ok((_, enf)) => {
+                            let msg = if enf.enforce_enabled {
+                                format!(
+                                    "Blocked & synced to Windows Firewall: {process} -> {remote_ip}"
+                                )
+                            } else {
+                                format!("Saved deny rule: {process} -> {remote_ip}")
+                            };
+                            self.toast(msg, false);
+                        }
+                        Err(e) => self.toast(e, true),
+                    }
                 }
                 SecAction::KillTcp {
                     local_addr,
@@ -717,18 +739,26 @@ impl SecurityViewState {
                         } else {
                             "out"
                         };
-                        let _ = engine.remember_rule(
-                            &process,
-                            &app_path,
-                            &remote_ip,
-                            dir,
-                            "deny",
-                            None,
-                            "security-guard-batch-block",
-                        );
-                        n += 1;
+                        if engine
+                            .remember_rule(
+                                &process,
+                                &app_path,
+                                &remote_ip,
+                                dir,
+                                "deny",
+                                None,
+                                "security-guard-batch-block",
+                            )
+                            .is_ok()
+                        {
+                            n += 1;
+                        }
                     }
-                    self.toast(format!("{} ({n})", s.sec_batch_block_ok), false);
+                    if n == 0 && !engine.enforce.is_admin() {
+                        self.toast(s.pol_need_admin_edit.to_string(), true);
+                    } else {
+                        self.toast(format!("{} ({n})", s.sec_batch_block_ok), false);
+                    }
                 }
                 SecAction::BatchClear(keys) => {
                     for k in keys {
@@ -801,6 +831,158 @@ impl SecurityViewState {
         self.live_risk_log
             .retain(|_, e| normalize_ip(&e.remote_ip) != cleaned);
         self.toast(format!("{}: {cleaned}", s.sec_trust_ip_ok), false);
+    }
+
+    fn untrust_app(&mut self, engine: &DesktopEngine, key: &str, s: &Strings) {
+        let mut settings = load_geoip_settings();
+        let before = settings.trusted_apps.len();
+        settings
+            .trusted_apps
+            .retain(|a| !a.eq_ignore_ascii_case(key));
+        if settings.trusted_apps.len() != before {
+            save_geoip_settings(&settings);
+            engine.security.set_allowlist(TrustAllowlist::from_lists(
+                &settings.trusted_apps,
+                &settings.trusted_ips,
+            ));
+            self.toast(format!("{}: {key}", s.sec_trust_removed), false);
+        }
+    }
+
+    fn untrust_ip(&mut self, engine: &DesktopEngine, ip: &str, s: &Strings) {
+        let cleaned = normalize_ip(ip);
+        if cleaned.is_empty() {
+            return;
+        }
+        let mut settings = load_geoip_settings();
+        let before = settings.trusted_ips.len();
+        settings
+            .trusted_ips
+            .retain(|a| normalize_ip(a) != cleaned);
+        if settings.trusted_ips.len() != before {
+            save_geoip_settings(&settings);
+            engine.security.set_allowlist(TrustAllowlist::from_lists(
+                &settings.trusted_apps,
+                &settings.trusted_ips,
+            ));
+            self.toast(format!("{}: {cleaned}", s.sec_trust_removed), false);
+        }
+    }
+
+    fn draw_trusted_list(
+        &mut self,
+        ui: &mut egui::Ui,
+        engine: &DesktopEngine,
+        p: ThemePalette,
+        s: &Strings,
+    ) {
+        let settings = load_geoip_settings();
+        let mut remove_app: Option<String> = None;
+        let mut remove_ip: Option<String> = None;
+
+        card_frame_for(p).show(ui, |ui| {
+            ui.label(
+                RichText::new(s.sec_trust_hint)
+                    .color(p.text_muted)
+                    .size(11.5),
+            );
+            ui.add_space(8.0);
+
+            ui.label(
+                RichText::new(format!(
+                    "{} ({})",
+                    s.sec_trust_apps_title,
+                    settings.trusted_apps.len()
+                ))
+                .strong()
+                .color(p.text_primary)
+                .size(12.5),
+            );
+            ui.add_space(4.0);
+            if settings.trusted_apps.is_empty() {
+                ui.label(
+                    RichText::new(s.sec_trust_empty)
+                        .color(p.text_muted)
+                        .size(12.0),
+                );
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("trusted_apps_list")
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        for app in &settings.trusted_apps {
+                            aligned_row(ui, 24.0, |ui| {
+                                ui.label(
+                                    RichText::new(app.as_str())
+                                        .color(p.text_secondary)
+                                        .size(12.0),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button(s.sec_trust_remove).clicked() {
+                                            remove_app = Some(app.clone());
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                    });
+            }
+
+            ui.add_space(10.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            ui.label(
+                RichText::new(format!(
+                    "{} ({})",
+                    s.sec_trust_ips_title,
+                    settings.trusted_ips.len()
+                ))
+                .strong()
+                .color(p.text_primary)
+                .size(12.5),
+            );
+            ui.add_space(4.0);
+            if settings.trusted_ips.is_empty() {
+                ui.label(
+                    RichText::new(s.sec_trust_empty)
+                        .color(p.text_muted)
+                        .size(12.0),
+                );
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt("trusted_ips_list")
+                    .max_height(180.0)
+                    .show(ui, |ui| {
+                        for ip in &settings.trusted_ips {
+                            aligned_row(ui, 24.0, |ui| {
+                                ui.label(
+                                    RichText::new(ip.as_str())
+                                        .color(p.text_secondary)
+                                        .size(12.0),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button(s.sec_trust_remove).clicked() {
+                                            remove_ip = Some(ip.clone());
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                    });
+            }
+        });
+
+        if let Some(key) = remove_app {
+            self.untrust_app(engine, &key, s);
+        }
+        if let Some(ip) = remove_ip {
+            self.untrust_ip(engine, &ip, s);
+        }
     }
 
     fn export_daily_report(
@@ -897,6 +1079,7 @@ impl SecurityViewState {
         _sample_seq: u64,
         p: ThemePalette,
         s: &Strings,
+        is_admin: bool,
         pending_sec_act: &mut Option<SecAction>,
     ) {
         let min_level = if self.show_medium_risks {
@@ -1018,9 +1201,14 @@ impl SecurityViewState {
                             .collect();
                         *pending_sec_act = Some(SecAction::BatchTrack(items));
                     }
-                    if ui
-                        .button(RichText::new(s.sec_batch_block).color(p.danger))
-                        .clicked()
+                    let batch_block = ui.add_enabled(
+                        is_admin,
+                        egui::Button::new(RichText::new(s.sec_batch_block).color(p.danger)),
+                    );
+                    if !is_admin {
+                        batch_block.clone().on_hover_text(s.pol_need_admin_edit);
+                    }
+                    if batch_block.clicked()
                     {
                         let items: Vec<(String, String, String, String)> = self
                             .selected_risk_keys
@@ -1215,14 +1403,20 @@ impl SecurityViewState {
                                                 });
                                             }
                                         }
-                                        if ui
-                                            .small_button(
+                                        let sug = ui.add_enabled(
+                                            is_admin,
+                                            egui::Button::new(
                                                 RichText::new(s.sec_btn_suggest_block)
                                                     .color(p.danger),
                                             )
-                                            .on_hover_text(s.sec_btn_suggest_block_hint)
-                                            .clicked()
-                                        {
+                                            .small(),
+                                        );
+                                        sug.clone().on_hover_text(if is_admin {
+                                            s.sec_btn_suggest_block_hint
+                                        } else {
+                                            s.pol_need_admin_edit
+                                        });
+                                        if sug.clicked() {
                                             *pending_sec_act = Some(SecAction::BlockRule {
                                                 process: e.process_name.clone(),
                                                 app_path: e.app_path.clone(),
@@ -1284,6 +1478,7 @@ impl SecurityViewState {
         sample_seq: u64,
         p: ThemePalette,
         s: &Strings,
+        is_admin: bool,
         pending_sec_act: &mut Option<SecAction>,
     ) {
         // Keep the workbench selector aligned with a running session.
@@ -1712,12 +1907,17 @@ impl SecurityViewState {
                                     });
                                     row.col(|ui| {
                                         ui.spacing_mut().item_spacing.x = 4.0;
-                                        if ui
-                                            .small_button(
+                                        let deny = ui.add_enabled(
+                                            is_admin,
+                                            egui::Button::new(
                                                 RichText::new(s.btn_deny).color(p.danger),
                                             )
-                                            .clicked()
-                                        {
+                                            .small(),
+                                        );
+                                        if !is_admin {
+                                            deny.clone().on_hover_text(s.pol_need_admin_edit);
+                                        }
+                                        if deny.clicked() {
                                             *pending_sec_act = Some(SecAction::BlockRule {
                                                 process: ev.process_name.clone(),
                                                 app_path: ev.app_path.clone(),

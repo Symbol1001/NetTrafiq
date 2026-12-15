@@ -2,22 +2,36 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.6.3] — 2026-12-15
+
+### Windows（`desktop-windows`）
+
+- **提升權限重啟**：修正「以系統管理員身分重啟」會連跳兩次 UAC、隨後程式消失；結束時非管理員不再為清防火牆彈 UAC；提權重啟走專用快速退出並加長單實例等待；重啟按鈕防連點。
+- **封鎖語意**：即時連線「封鎖程式」改為該執行檔全部外連（RemoteIP=Any）；另提供「封鎖此 IP」；套用 Deny 成功後中斷相符 IPv4 TCP。僅封鎖使用者指定的程式路徑（不自動擴到同產品其他 exe）。
+- **Defender 同步**：`program=` 路徑含空白時加引號；Deny 僅在管理員進程寫入 `NetTrafiq_*`。
+- **結束後保留規則**：離開 NetTrafiq 不再清除 `NetTrafiq_*`；卸載或關閉連動時才清除，關閉後封鎖仍持續生效。
+- **啟動對帳**：比對 Defender `NetTrafiq_*` 數量與本機 Deny 紀錄；不一致時以防火牆規則為準匯入政策庫。
+- **非管理員唯讀政策**：一般權限不可封鎖程式／IP、不可新增／編輯／刪除防火牆政策；需至「提升權限」以管理員重啟（不再提供單次 UAC 寫入政策）。
+- **安全監看**：新增「信任清單」子分頁（檢視／移除信任 App／IP）；頁首不再放提升權限捷徑。
+- **提升權限頁**：整合為單一卡片分段說明；側欄「防火牆政策」徽章改為「新N」或 Deny 規則數，避免與規則數混淆。
+- **狀態列**：移除底部引擎行銷文案。
+
 ## [0.6.2] — 2026-12-15
 
-### Windows (`desktop-windows`)
+### Windows（`desktop-windows`）
 
-- **Check for updates**: Help / About can query GitHub Releases; notify and open the Release page (no auto-download; default stays offline).
-- **Optional reminder**: settings toggle for periodic update checks (default off).
-- **Elevation hub** (Security & Control): single place for admin features (TCP EStats, firewall, kill TCP / terminate) — relaunch as Administrator or sync Deny rules to Defender via one-shot UAC.
-- **IPv6 TCP traffic**: non-LISTEN IPv6 TCP metered with `GetPerTcp6ConnectionEStats` (parity with IPv4 EStats).
-- **Offline databases**: missing/stale GeoIP or threat intel only opens a reminder modal — no silent downloads; Security Watch uses the sidebar Offline-DB entry.
-- **Top bar**: `Hostname` / `LAN IP` / `Public IP` (default `-`; click the 6pt spinning glyph to probe — no automatic outbound).
-- **Firewall policy**: Windows links to Defender by default; Deny → `NetTrafiq_*` (app path + remote IP/CIDR). Policy page shows link / OS-firewall status only (no “enable active blocking” checkbox). Admin start checks and tries to turn the OS firewall on. Opt out with `NETTRAFIQ_ENFORCE=0`.
-- **Icon**: radar / globe + traffic waveform refresh; legacy dual-waveform kept under `assets/legacy` and `icons/legacy`.
+- **檢查更新**：說明選單／關於視窗可查 GitHub Releases；有新版時告知並可開啟 Release 頁（不自動下載安裝；預設不連外）。
+- **可選到期提醒**：設定可勾選定期提醒檢查更新（預設關閉）。
+- **提升權限**（安全與控管）：統一說明需管理員的功能（TCP EStats、防火牆、中斷連線／結束程序），並集中「以系統管理員重啟」與「同步 Deny 到 Defender」；安全監看／防火牆政策改為導向此頁。
+- **IPv6 TCP 流量**：非 LISTEN 的 IPv6 TCP 以 `GetPerTcp6ConnectionEStats` 量測（與 IPv4 EStats 對稱）。
+- **離線資料庫**：缺檔／到期只跳出提醒視窗，不再靜默下載威脅情資或 GeoIP；安全監看改由左下角 Offline DB 統一入口。
+- **頂部列**：`Hostname`／`LAN IP`／`Public IP`（預設 `-`，點 8pt 旋轉圖標才查詢公網 IP，不自動連外）。
+- **防火牆政策**：Windows 預設連動 Defender；Deny → `NetTrafiq_*`（應用程式路徑 + 遠端 IP/CIDR）。政策頁只顯示連動／系統防火牆狀態（無「啟用主動封鎖」勾選）；管理員啟動會檢查並嘗試開啟系統防火牆。除錯可設 `NETTRAFIQ_ENFORCE=0`。
+- **圖示**：雷達／地球＋流量波形新版；舊雙波形圖示保留於 `assets/legacy`、`icons/legacy`。
 
 ## [0.6.1] — 2026-12-15
 
-### Windows (`desktop-windows`)
+### Windows（`desktop-windows`）
 
 - **偵測加深**：首次外連、短時間多目標、隧道／異常埠、低信任簽章、父程序鏈（均可在安全頁開關）。
 - **半自動反應**：Critical C2「立即封鎖此 IP」、建議封鎖、批次 Track／封鎖／清除；仍需一次點擊，預設不自動寫入 Defender。
@@ -27,7 +41,10 @@ All notable changes to this project are documented in this file.
 
 ## [0.6.0] — 2026-12-15
 
-### Windows (`desktop-windows`)
+> **公開 GitHub 工作樹：`C:\Users\matth\dev_github\NetTrafiq`**（[Symbol1001/NetTrafiq](https://github.com/Symbol1001/NetTrafiq)；目前僅同步 Windows 桌面版）。  
+> macOS／Linux／Python TUI 為工作檔，不進公開樹。
+
+### Windows（`desktop-windows` → `dev_github\NetTrafiq\desktop-windows`）
 
 - **安全監看**拆成「即時風險」與「監看模式」子頁。
 - **即時風險**：累積式 Tracking Log（時間欄、新→舊、可清除）。

@@ -29,7 +29,8 @@ mod win {
     pub fn acquire(window_title: &str) -> Option<SingleInstanceGuard> {
         let mutex_name = to_wide("Local\\NetTrafiqWindowsNativeSingleInstance");
         let is_relaunch = std::env::args().any(|a| a == "--elevated-relaunch");
-        let max_attempts = if is_relaunch { 25 } else { 1 };
+        // ~15s window so a slow non-admin teardown cannot strand the elevated child.
+        let max_attempts = if is_relaunch { 125 } else { 1 };
 
         for attempt in 0..max_attempts {
             unsafe {

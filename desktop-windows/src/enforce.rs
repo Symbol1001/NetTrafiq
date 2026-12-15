@@ -57,10 +57,14 @@ impl WindowsWfpEnforceService {
         self.enabled.load(Ordering::Relaxed)
     }
 
-    /// Sync Deny rules to Defender (ensure OS firewall on). Used at start (admin)
-    /// and from Elevation「同步到防火牆」; not a user on/off toggle.
-    /// Non-admin path uses one-shot UAC (no full-app restart).
+    /// Sync Deny rules to Defender (ensure OS firewall on). Admin process only.
     pub fn set_enabled(&self, enable: bool, existing_rules: &[PolicyRule]) -> Result<EnforceSnapshot, String> {
+        if !self.is_admin {
+            return Err(
+                "需以系統管理員身分執行才能同步或修改防火牆政策。請至「提升權限」重啟為管理員。"
+                    .into(),
+            );
+        }
         if enable {
             // Re-enable link unless env forced it off (set_enabled(true) from UI sync).
             if !self.enabled.load(Ordering::Relaxed) {
@@ -76,71 +80,50 @@ impl WindowsWfpEnforceService {
                 }
                 self.enabled.store(true, Ordering::SeqCst);
             }
-            if self.is_admin {
-                // Best-effort: still sync rules even if turning the profile on fails.
-                let _ = ensure_windows_firewall_on();
-                for r in existing_rules {
-                    let _ = self.sync_rule(r);
-                }
-            } else {
-                crate::elevate::run_elevated(crate::elevate::ElevateCommand::SyncDenyRules {
-                    rules: existing_rules.to_vec(),
-                })?;
-                let mut guard = self.rules.lock().unwrap();
-                guard.clear();
-                for r in existing_rules {
-                    if r.enabled && !r.is_expired() && r.action.eq_ignore_ascii_case("deny") {
-                        guard.insert(r.id.clone(), r.clone());
-                    }
-                }
+            // Best-effort: still sync rules even if turning the profile on fails.
+            let _ = ensure_windows_firewall_on();
+            for r in existing_rules {
+                let _ = self.sync_rule(r); // ignore per-rule errors; continue syncing
             }
         } else {
             self.enabled.store(false, Ordering::SeqCst);
-            if self.is_admin {
-                clear_all_nettrafiq_firewall_rules();
-            } else {
-                let _ = crate::elevate::run_elevated(
-                    crate::elevate::ElevateCommand::ClearAllFirewallRules,
-                );
-            }
+            clear_all_nettrafiq_firewall_rules();
             self.rules.lock().unwrap().clear();
         }
         Ok(self.snapshot())
     }
 
     /// Sync one policy rule into Windows Defender Firewall as `NetTrafiq_*`.
-    /// Non-admin skips netsh/UAC here (avoids a prompt on every edit); use
-    /// Elevation「同步到防火牆」for a one-shot elevated sync.
-    pub fn sync_rule(&self, rule: &PolicyRule) -> EnforceSnapshot {
+    /// Requires an elevated (Administrator) process — no one-shot UAC from the UI path.
+    pub fn sync_rule(&self, rule: &PolicyRule) -> Result<EnforceSnapshot, String> {
+        if !self.is_admin {
+            return Err(
+                "需以系統管理員身分執行才能封鎖或修改防火牆政策。請至「提升權限」重啟為管理員。"
+                    .into(),
+            );
+        }
         if !self.enabled.load(Ordering::Relaxed) {
-            return self.snapshot();
+            return Ok(self.snapshot());
         }
         let should_block = rule.enabled
             && !rule.is_expired()
             && rule.action.eq_ignore_ascii_case("deny");
-        if !self.is_admin {
-            // Policy remains in SQLite; Defender write needs an elevated process.
-            return self.snapshot();
-        }
-        let mut guard = self.rules.lock().unwrap();
         if should_block {
-            if apply_windows_firewall_block_rule_direct(rule).is_ok() {
-                guard.insert(rule.id.clone(), rule.clone());
-            }
+            apply_windows_firewall_block_rule_direct(rule)?;
+            self.rules
+                .lock()
+                .unwrap()
+                .insert(rule.id.clone(), rule.clone());
         } else {
             remove_windows_firewall_rule_direct(&rule.id);
-            guard.remove(&rule.id);
+            self.rules.lock().unwrap().remove(&rule.id);
         }
-        drop(guard);
-        self.snapshot()
+        Ok(self.snapshot())
     }
 
     pub fn drop_rule(&self, rule_id: &str) -> EnforceSnapshot {
-        if self.enabled.load(Ordering::Relaxed) {
-            if self.is_admin {
-                remove_windows_firewall_rule_direct(rule_id);
-            }
-            // Non-admin: SQLite delete already done by caller; Defender cleanup on next elevated sync/clear.
+        if self.enabled.load(Ordering::Relaxed) && self.is_admin {
+            remove_windows_firewall_rule_direct(rule_id);
             self.rules.lock().unwrap().remove(rule_id);
         }
         self.snapshot()
@@ -172,12 +155,12 @@ impl WindowsWfpEnforceService {
         let mut notes = vec![
             "已連動 Windows Defender Firewall（Deny → NetTrafiq_*）".into(),
             "封鎖粒度：應用程式路徑 + 遠端 IP/CIDR（非封包層 WFP callout）".into(),
-            "結束程式時會清除 NetTrafiq_* 規則；中斷連線（SetTcpEntry）僅 IPv4 TCP".into(),
+            "結束程式後仍保留 NetTrafiq_* 規則；卸載或關閉連動時才清除；中斷連線（SetTcpEntry）僅 IPv4 TCP".into(),
         ];
         if !self.is_admin {
             notes.insert(
                 0,
-                "目前非管理員：規則已保存在本機；寫入 Defender 請至「提升權限」同步或重啟為管理員".into(),
+                "目前非管理員：僅可監看；封鎖／修改防火牆政策請至「提升權限」以管理員重啟".into(),
             );
         }
         if !fw_on {
@@ -197,6 +180,261 @@ impl WindowsWfpEnforceService {
             notes,
         }
     }
+
+    /// Replace in-memory applied map (after importing Deny from Defender).
+    pub fn adopt_applied_rules(&self, rules: &[PolicyRule]) {
+        let mut guard = self.rules.lock().unwrap();
+        guard.clear();
+        for r in rules {
+            if r.enabled && !r.is_expired() && r.action.eq_ignore_ascii_case("deny") {
+                guard.insert(r.id.clone(), r.clone());
+            }
+        }
+    }
+}
+
+/// One logical `NetTrafiq_*` firewall rule (unique name), parsed from netsh.
+#[derive(Debug, Clone)]
+pub struct NetTrafiqFwRule {
+    pub id: String,
+    pub app_path: String,
+    pub remote_cidr: String,
+    pub direction: String,
+}
+
+/// Unique `NetTrafiq_*` rule names currently in Windows Firewall.
+pub fn count_nettrafiq_firewall_rules() -> usize {
+    list_nettrafiq_firewall_rules().len()
+}
+
+/// Parse `NetTrafiq_*` block rules from `netsh advfirewall firewall show rule name=all`.
+pub fn list_nettrafiq_firewall_rules() -> Vec<NetTrafiqFwRule> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let output = Command::new("netsh")
+            .args(["advfirewall", "firewall", "show", "rule", "name=all", "verbose"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+        let Ok(out) = output else {
+            return Vec::new();
+        };
+        let text = String::from_utf8_lossy(&out.stdout);
+        parse_nettrafiq_firewall_dump(&text)
+            .into_iter()
+            .map(|(_, r)| r)
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
+}
+
+fn parse_nettrafiq_firewall_dump(text: &str) -> Vec<(String, NetTrafiqFwRule)> {
+    let mut out: Vec<(String, NetTrafiqFwRule)> = Vec::new();
+    let mut name = String::new();
+    let mut direction = String::new();
+    let mut remote = String::new();
+    let mut program = String::new();
+    let mut action = String::new();
+
+    let flush = |name: &mut String,
+                 direction: &mut String,
+                 remote: &mut String,
+                 program: &mut String,
+                 action: &mut String,
+                 out: &mut Vec<(String, NetTrafiqFwRule)>| {
+        if !name.starts_with("NetTrafiq_") {
+            name.clear();
+            direction.clear();
+            remote.clear();
+            program.clear();
+            action.clear();
+            return;
+        }
+        let action_l = action.to_ascii_lowercase();
+        let is_block = action_l.contains("block")
+            || action.contains("封鎖")
+            || action.contains("阻止")
+            || action.contains("遮断");
+        if !is_block && !action.is_empty() {
+            name.clear();
+            direction.clear();
+            remote.clear();
+            program.clear();
+            action.clear();
+            return;
+        }
+        let id = name
+            .strip_prefix("NetTrafiq_")
+            .unwrap_or(name.as_str())
+            .to_string();
+        let dir_l = direction.to_ascii_lowercase();
+        let dir = if dir_l.contains("in") || direction.contains("輸入") || direction.contains("入")
+        {
+            if dir_l.contains("out") || direction.contains("輸出") || direction.contains("出") {
+                "both"
+            } else {
+                "in"
+            }
+        } else {
+            "out"
+        };
+        let remote_cidr = {
+            let r = remote.trim();
+            if r.is_empty()
+                || r.eq_ignore_ascii_case("any")
+                || r.contains("任何")
+                || r.contains("任意")
+            {
+                "*".to_string()
+            } else {
+                r.to_string()
+            }
+        };
+        if let Some((_, existing)) = out.iter_mut().find(|(n, _)| n == name) {
+            if (existing.direction == "out" && dir == "in")
+                || (existing.direction == "in" && dir == "out")
+            {
+                existing.direction = "both".into();
+            }
+            if existing.app_path.is_empty() && !program.trim().is_empty() {
+                existing.app_path = program.trim().to_string();
+            }
+            if existing.remote_cidr == "*" && remote_cidr != "*" {
+                existing.remote_cidr = remote_cidr;
+            }
+        } else {
+            out.push((
+                name.clone(),
+                NetTrafiqFwRule {
+                    id,
+                    app_path: program.trim().to_string(),
+                    remote_cidr,
+                    direction: dir.into(),
+                },
+            ));
+        }
+        name.clear();
+        direction.clear();
+        remote.clear();
+        program.clear();
+        action.clear();
+    };
+
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some(idx) = trimmed.find(':') else {
+            continue;
+        };
+        let (label, value) = trimmed.split_at(idx);
+        let value = value.trim_start_matches(':').trim();
+        let label_l = label.to_ascii_lowercase();
+
+        if (label_l.contains("rule name") || label.contains("規則名稱") || label.contains("规则名称"))
+            && !label_l.contains("grouping")
+        {
+            if !name.is_empty() {
+                flush(
+                    &mut name,
+                    &mut direction,
+                    &mut remote,
+                    &mut program,
+                    &mut action,
+                    &mut out,
+                );
+            }
+            name = value.to_string();
+        } else if label_l.contains("direction") || label.contains("方向") {
+            direction = value.to_string();
+        } else if label_l.contains("remoteip")
+            || label_l.contains("remote ip")
+            || label.contains("遠端")
+            || label.contains("远程")
+        {
+            remote = value.to_string();
+        } else if label_l.contains("program") || label.contains("程式") || label.contains("程序")
+        {
+            // Avoid matching "Edge traversal" etc.
+            if !label_l.contains("edge") {
+                program = value.to_string();
+            }
+        } else if label_l.contains("action") || label.contains("動作") || label.contains("操作") {
+            action = value.to_string();
+        }
+    }
+    if !name.is_empty() {
+        flush(
+            &mut name,
+            &mut direction,
+            &mut remote,
+            &mut program,
+            &mut action,
+            &mut out,
+        );
+    }
+    out
+}
+
+/// Convert parsed FW rules into Deny [`PolicyRule`]s.
+pub fn firewall_rules_to_policy(rules: &[NetTrafiqFwRule]) -> Vec<PolicyRule> {
+    rules
+        .iter()
+        .map(|fw| {
+            let process_name = std::path::Path::new(&fw.app_path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            PolicyRule {
+                id: fw.id.clone(),
+                app_path: fw.app_path.clone(),
+                process_name,
+                remote_cidr: fw.remote_cidr.clone(),
+                remote_domain: String::new(),
+                direction: fw.direction.clone(),
+                action: "deny".into(),
+                ttl_sec: None,
+                created_at: 0.0,
+                expires_at: None,
+                note: "imported-from-windows-firewall".into(),
+                enabled: true,
+            }
+            .normalize()
+        })
+        .collect()
+}
+
+/// If unique `NetTrafiq_*` count ≠ active Deny count in policy, rebuild Deny from Defender.
+/// Returns `Some(message)` when policy was rewritten.
+pub fn reconcile_deny_policy_from_firewall(
+    policy: &crate::policy::PolicyEngine,
+    enforce: &WindowsWfpEnforceService,
+) -> Option<String> {
+    if !enforce.is_enabled() {
+        return None;
+    }
+    let fw_rules = list_nettrafiq_firewall_rules();
+    let fw_n = fw_rules.len();
+    let deny = policy.active_deny_rules();
+    let pol_n = deny.len();
+    if fw_n == pol_n {
+        // Counts match: still seed in-memory map from policy for UI snapshots.
+        enforce.adopt_applied_rules(&deny);
+        return None;
+    }
+    let imported = firewall_rules_to_policy(&fw_rules);
+    policy.replace_deny_rules(imported.clone());
+    enforce.adopt_applied_rules(&imported);
+    Some(format!(
+        "Defender NetTrafiq_* ({fw_n}) ≠ policy Deny ({pol_n}); imported firewall as source of truth"
+    ))
 }
 
 /// True when the *current* network profile's Windows Firewall State is ON.
@@ -312,6 +550,7 @@ pub(crate) fn apply_windows_firewall_block_rule_direct(rule: &PolicyRule) -> Res
     let has_specific_ip =
         !cidr.is_empty() && cidr != "*" && cidr != "0.0.0.0/0" && cidr != "::/0";
 
+    // Block only the explicit program path (no product-directory expansion).
     for dir in dirs {
         let mut args = vec![
             "advfirewall".into(),
@@ -324,8 +563,14 @@ pub(crate) fn apply_windows_firewall_block_rule_direct(rule: &PolicyRule) -> Res
             "enable=yes".into(),
             "profile=any".into(),
         ];
-        if !rule.app_path.trim().is_empty() && std::path::Path::new(rule.app_path.trim()).is_file() {
-            args.push(format!("program={}", rule.app_path.trim()));
+        let prog = rule.app_path.trim();
+        if !prog.is_empty() {
+            // netsh parses program= value; quote when the path contains spaces.
+            if prog.contains(' ') {
+                args.push(format!("program=\"{prog}\""));
+            } else {
+                args.push(format!("program={prog}"));
+            }
         }
         if has_specific_ip {
             args.push(format!("remoteip={cidr}"));
@@ -586,3 +831,34 @@ pub(crate) fn terminate_process_direct(pid: u32) -> Result<(), String> {
 pub(crate) fn terminate_process_direct(_pid: u32) -> Result<(), String> {
     Err("TerminateProcess is only available on Windows".into())
 }
+
+#[cfg(test)]
+mod reconcile_tests {
+    use super::parse_nettrafiq_firewall_dump;
+
+    #[test]
+    fn parses_english_nettrafiq_block_rules() {
+        let dump = r#"
+Rule Name:                            NetTrafiq_abc123
+----------------------------------------------------------------------
+Enabled:                              Yes
+Direction:                            Out
+RemoteIP:                             Any
+Program:                              C:\Apps\foo.exe
+Action:                               Block
+
+Rule Name:                            OtherRule
+----------------------------------------------------------------------
+Direction:                            Out
+Action:                               Allow
+"#;
+        let rules = parse_nettrafiq_firewall_dump(dump);
+        assert_eq!(rules.len(), 1);
+        let (_, r) = &rules[0];
+        assert_eq!(r.id, "abc123");
+        assert_eq!(r.app_path, r"C:\Apps\foo.exe");
+        assert_eq!(r.remote_cidr, "*");
+        assert_eq!(r.direction, "out");
+    }
+}
+

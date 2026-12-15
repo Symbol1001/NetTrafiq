@@ -203,11 +203,26 @@ impl SharedAppControl {
 
     /// Cleanly shut down engine (flushes SQLite) and exit immediately whether visible or hidden in tray.
     pub fn quit_app(&self) {
+        self.quit_inner(false);
+    }
+
+    /// Quit after a successful `relaunch_as_admin`: skip firewall cleanup so we
+    /// never show a second UAC, and exit quickly so the elevated instance can
+    /// acquire the single-instance mutex.
+    pub fn quit_for_elevated_relaunch(&self) {
+        self.quit_inner(true);
+    }
+
+    fn quit_inner(&self, for_elevated_relaunch: bool) {
         if self.quitting.swap(true, Ordering::SeqCst) {
             return;
         }
         self.floating_visible.store(false, Ordering::SeqCst);
-        self.engine.stop();
+        if for_elevated_relaunch {
+            self.engine.stop_for_elevated_relaunch();
+        } else {
+            self.engine.stop();
+        }
 
         let fhwnd = self.refresh_float_hwnd();
         if fhwnd != 0 {
@@ -223,9 +238,11 @@ impl SharedAppControl {
             .send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close);
         self.egui_ctx.request_repaint_of(ViewportId::ROOT);
 
-        // Fallback exit if the root window was hidden and winit did not immediately tear down
-        thread::spawn(|| {
-            thread::sleep(Duration::from_millis(180));
+        // Fallback exit if the root window was hidden and winit did not immediately tear down.
+        // Relaunch path exits sooner so the elevated child can take the mutex.
+        let fallback_ms = if for_elevated_relaunch { 80 } else { 180 };
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(fallback_ms));
             std::process::exit(0);
         });
     }
