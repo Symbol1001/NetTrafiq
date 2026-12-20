@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [0.6.4] — 2026-12-20
+
+### Windows（`desktop-windows`）
+
+- **表格彈性欄寬**：連線／安全／政策／歷史／介面等資料表改為短欄固定、長文字欄依視窗可用寬度按權重分配；視窗明顯變寬／變窄時重新自動分配（仍可手拖欄寬）。
+- **文件對齊現況**：連線列顯示遠端 IP、地理位置與 ISP；政策庫保留 `remote_domain`，畫面尚未把目的地翻成網域名稱。本機 API 預設關閉；啟用後除 `/`、`/desktop`、`/api/v1/health` 外需權杖。Public IP 與 GitHub 更新檢查僅在使用者手動操作或可選提醒時連外，不會靜默下載離線資料庫。
+
 ## [0.6.3] — 2026-12-15
 
 ### Windows（`desktop-windows`）

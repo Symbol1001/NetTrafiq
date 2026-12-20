@@ -12,6 +12,7 @@ pub mod icons;
 pub mod interfaces;
 pub mod policy_view;
 pub mod security_view;
+pub mod table_layout;
 pub mod theme;
 pub mod waveform;
 pub mod world_map;

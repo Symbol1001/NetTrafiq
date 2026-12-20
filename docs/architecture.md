@@ -18,3 +18,5 @@
 | **離線安全與地理資料** | 100% 離線 GeoIP（`.mmdb`）+ 離線 C2 威脅 IP 統一管理與可選定期更新；離線 `codesign` 簽章檢查；安全監看含即時風險 Tracking Log 與監看模式（Baseline Diff／App Track，`watch.db`） | 本地快取 | 100% 離線 GeoIP（`.mmdb`）+ 離線 C2 威脅 IP（Feodo/Spamhaus/Emerging）統一管理與可選定期更新；離線 `WinVerifyTrust`（PE + Catalog）；安全監看含即時風險 Tracking Log、監看模式（Baseline Diff／App Track，`watch.db`）與**信任清單**（僅降 Live Risk） |
 | **發行格式** | `NetTrafiq.app`、`.dmg`、`.zip` | `.AppImage`、`.deb` | 單一原生可攜式 `NetTrafiq.exe` / `.zip` |
 | **防火牆執行層** | `NEFilterDataProvider` stub（未來 Swift System Extension + XPC；目前 fail-open）+ `kill(SIGTERM)` 終止程序 | `nftables` / eBPF（`polkit` + `CAP_NET_ADMIN` helper） | 預設連動 Windows Defender Firewall（`Deny` → `NetTrafiq_*`；結束後保留；`NETTRAFIQ_ENFORCE=0` 可關）+ **管理員進程**寫入政策 + 可選 UAC 幫手（僅中斷 TCP／結束程序）+ `SetTcpEntry` + 未來 WFP Callout |
+
+公開 Windows 桌面版目前為 `0.6.4`。連線列顯示遠端 IP、地理位置與 ISP；政策庫保留 `remote_domain`，畫面與比對尚未使用網域名稱。資料表採短欄固定、長文字欄依視窗寬度分配。本機 API 預設關閉，啟用後需權杖。離線資料庫到期只提醒，由使用者確認後才下載。

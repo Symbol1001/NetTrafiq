@@ -71,13 +71,20 @@ NetTrafiq is **fully offline by default** (no background telemetry, no cloud upl
 
 | Category | File | Official HTTPS source | Local path | When |
 | :--- | :--- | :--- | :--- | :--- |
-| **Offline GeoIP** | **DB-IP City Lite** (`dbip-city-lite.mmdb`, CC BY 4.0) | `https://download.db-ip.com/free/dbip-city-lite-{YYYY-MM}.mmdb.gz` | `%LOCALAPPDATA%\NetTrafiq\geoip\dbip-city-lite.mmdb` | Manual / monthly auto-update |
+| **Offline GeoIP** | **DB-IP City Lite** (`dbip-city-lite.mmdb`, CC BY 4.0) | `https://download.db-ip.com/free/dbip-city-lite-{YYYY-MM}.mmdb.gz` | `%LOCALAPPDATA%\NetTrafiq\geoip\dbip-city-lite.mmdb` | Manual; optional monthly reminder, no silent download |
 | **Offline GeoIP** | **DB-IP ASN Lite** (`dbip-asn-lite.mmdb`, CC BY 4.0) | `https://download.db-ip.com/free/dbip-asn-lite-{YYYY-MM}.mmdb.gz` | `%LOCALAPPDATA%\NetTrafiq\geoip\dbip-asn-lite.mmdb` | ISP / ASN; same triggers |
 | **C2 intel** | **abuse.ch Feodo Tracker** (`feodo-c2.txt`) | `https://feodotracker.abuse.ch/downloads/ipblocklist_recommended.txt` | `%LOCALAPPDATA%\NetTrafiq\threat_intel\feodo-c2.txt` | Offline C2 IP match |
 | **C2 intel** | **Spamhaus DROP** (`spamhaus-drop.txt`) | `https://www.spamhaus.org/drop/drop.txt` | `%LOCALAPPDATA%\NetTrafiq\threat_intel\spamhaus-drop.txt` | Malicious CIDR match |
 | **C2 intel** | **Emerging Threats Compromised IPs** (`emerging-compromised.txt`) | `https://rules.emergingthreats.net/blockrules/compromised-ips.txt` | `%LOCALAPPDATA%\NetTrafiq\threat_intel\emerging-compromised.txt` | High-risk host match |
 
-> **Promise:** aside from these five user-triggered public datasets, NetTrafiq makes **no other outbound network calls**.
+Besides those user-confirmed downloads, NetTrafiq contacts the network only when you ask:
+
+| Action | Source | When |
+| :--- | :--- | :--- |
+| Public IP | `https://api.ipify.org/`, then `https://icanhazip.com/` | Click the Public IP refresh icon |
+| Update check | `https://api.github.com/repos/Symbol1001/NetTrafiq/releases/latest` | Help menu or About; optional 7-day reminder, no auto-install |
+
+> **Promise:** default operation stays offline. Optional dataset downloads, Public IP, and update checks run only after you trigger them or confirm a reminder.
 
 ---
 

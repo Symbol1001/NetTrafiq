@@ -3,9 +3,9 @@
 use crate::api::{DesktopEngine, NewAppAlert};
 use crate::policy::PolicyRule;
 use crate::ui::i18n::Strings;
+use crate::ui::table_layout::{flex_table, ColSpec};
 use crate::ui::theme::{aligned_row, card_frame_for, centered_header_cell, pill_badge_for, ThemePalette};
 use eframe::egui::{self, RichText};
-use egui_extras::{Column, TableBuilder};
 
 pub struct PolicyViewState {
     pub new_process: String,
@@ -307,21 +307,22 @@ impl PolicyViewState {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_width(inner_w);
-                        TableBuilder::new(ui)
-                            .id_salt("policy_table")
+                        const POLICY_COLS: &[ColSpec] = &[
+                            ColSpec::fixed(72.0, 54.0),   // action
+                            ColSpec::fixed(64.0, 48.0),   // dir
+                            ColSpec::flex(1.0, 100.0),    // proc
+                            ColSpec::flex(1.4, 120.0),    // path
+                            ColSpec::fixed(135.0, 90.0),  // cidr
+                            ColSpec::flex(1.0, 80.0),     // note
+                            ColSpec::fixed(130.0, 110.0), // manage
+                        ];
+                        flex_table(ui, "policy_table", inner_w, POLICY_COLS)
                             .striped(true)
                             .resizable(true)
                             .auto_shrink([false, false])
                             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                             .min_scrolled_height(inner_h)
                             .max_scroll_height(inner_h)
-                            .column(Column::initial(72.0).at_least(54.0).clip(true).resizable(true))
-                            .column(Column::initial(64.0).at_least(48.0).clip(true).resizable(true))
-                            .column(Column::initial(155.0).at_least(100.0).clip(true).resizable(true))
-                            .column(Column::initial(240.0).at_least(120.0).clip(true).resizable(true))
-                            .column(Column::initial(135.0).at_least(90.0).clip(true).resizable(true))
-                            .column(Column::initial(140.0).at_least(80.0).clip(true).resizable(true))
-                            .column(Column::remainder().at_least(130.0).clip(true))
                             .header(26.0, |mut header| {
                         for h in [
                             s.pol_col_action,

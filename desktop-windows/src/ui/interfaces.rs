@@ -3,9 +3,9 @@
 use crate::collector::InterfaceMetrics;
 use crate::ui::format::{format_bytes, format_rate, RateUnit};
 use crate::ui::i18n::Strings;
+use crate::ui::table_layout::{flex_table, ColSpec};
 use crate::ui::theme::{aligned_row, centered_header_cell, ThemePalette};
 use eframe::egui::{self, RichText};
-use egui_extras::{Column, TableBuilder};
 use std::collections::HashMap;
 
 pub struct InterfacesViewState {
@@ -80,24 +80,25 @@ impl InterfacesViewState {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_width(inner_w);
-                        TableBuilder::new(ui)
-                            .id_salt("nic_table")
+                        const NIC_COLS: &[ColSpec] = &[
+                            ColSpec::flex(1.2, 110.0),    // name
+                            ColSpec::fixed(78.0, 60.0),   // status
+                            ColSpec::fixed(130.0, 95.0),  // ipv4
+                            ColSpec::flex(1.0, 100.0),    // ipv6
+                            ColSpec::fixed(138.0, 105.0), // mac
+                            ColSpec::fixed(95.0, 70.0),   // speed/mtu
+                            ColSpec::fixed(110.0, 85.0),  // rx
+                            ColSpec::fixed(110.0, 85.0),  // tx
+                            ColSpec::fixed(160.0, 120.0), // total
+                            ColSpec::fixed(90.0, 70.0),   // err
+                        ];
+                        flex_table(ui, "nic_table", inner_w, NIC_COLS)
                             .striped(true)
                             .resizable(true)
                             .auto_shrink([false, false])
                             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                             .min_scrolled_height(inner_h)
                             .max_scroll_height(inner_h)
-                            .column(Column::initial(185.0).at_least(110.0).clip(true).resizable(true))
-                            .column(Column::initial(78.0).at_least(60.0).clip(true).resizable(true))
-                            .column(Column::initial(130.0).at_least(95.0).clip(true).resizable(true))
-                            .column(Column::initial(185.0).at_least(100.0).clip(true).resizable(true))
-                            .column(Column::initial(138.0).at_least(105.0).clip(true).resizable(true))
-                            .column(Column::initial(95.0).at_least(70.0).clip(true).resizable(true))
-                            .column(Column::initial(110.0).at_least(85.0).clip(true).resizable(true))
-                            .column(Column::initial(110.0).at_least(85.0).clip(true).resizable(true))
-                            .column(Column::initial(160.0).at_least(120.0).clip(true).resizable(true))
-                            .column(Column::remainder().at_least(90.0).clip(true))
                             .header(26.0, |mut header| {
                         for h in [
                             s.nic_col_name,

@@ -11,13 +11,13 @@ use crate::storage::app_data_dir;
 use crate::ui::format::{format_endpoint, format_uptime};
 use crate::ui::i18n::Strings;
 use crate::ui::icons::{inline_icon, IconKind};
+use crate::ui::table_layout::{flex_table, ColSpec};
 use crate::ui::theme::{
     aligned_row, card_frame_for, centered_header_cell, pill_badge_for, ThemePalette,
 };
 use crate::watch::{app_key_of, WatchKind, WatchRuntime, WatchStatus};
 use chrono::Local;
 use eframe::egui::{self, Color32, RichText};
-use egui_extras::{Column, TableBuilder};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
@@ -1247,22 +1247,23 @@ impl SecurityViewState {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_width(table_w);
-                        TableBuilder::new(ui)
-                            .id_salt("risky_conns_table")
+                        const RISKY_COLS: &[ColSpec] = &[
+                            ColSpec::locked(28.0, 24.0),  // check
+                            ColSpec::fixed(78.0, 68.0),   // time
+                            ColSpec::fixed(76.0, 62.0),   // risk
+                            ColSpec::flex(1.2, 110.0),    // process
+                            ColSpec::flex(1.2, 115.0),    // remote
+                            ColSpec::fixed(140.0, 100.0), // location
+                            ColSpec::flex(1.4, 140.0),    // reason
+                            ColSpec::fixed(200.0, 160.0), // policy
+                        ];
+                        flex_table(ui, "risky_conns_table", table_w, RISKY_COLS)
                             .striped(true)
                             .resizable(true)
                             .auto_shrink([false, false])
                             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                             .min_scrolled_height(table_h)
                             .max_scroll_height(table_h)
-                            .column(Column::initial(28.0).at_least(24.0).clip(true).resizable(false))
-                            .column(Column::initial(78.0).at_least(68.0).clip(true).resizable(true))
-                            .column(Column::initial(76.0).at_least(62.0).clip(true).resizable(true))
-                            .column(Column::initial(160.0).at_least(110.0).clip(true).resizable(true))
-                            .column(Column::initial(160.0).at_least(115.0).clip(true).resizable(true))
-                            .column(Column::initial(140.0).at_least(100.0).clip(true).resizable(true))
-                            .column(Column::initial(240.0).at_least(140.0).clip(true).resizable(true))
-                            .column(Column::initial(280.0).at_least(200.0).clip(true).resizable(true))
                             .header(26.0, |mut header| {
                                 for h in [
                                     "✓",
@@ -1745,23 +1746,24 @@ impl SecurityViewState {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_width(table_w);
-                        TableBuilder::new(ui)
-                            .id_salt("watch_endpoints_table")
+                        const WATCH_EP_COLS: &[ColSpec] = &[
+                            ColSpec::fixed(74.0, 58.0),   // risk
+                            ColSpec::fixed(74.0, 60.0),   // diff
+                            ColSpec::flex(1.2, 110.0),    // process
+                            ColSpec::flex(1.2, 110.0),    // remote
+                            ColSpec::fixed(140.0, 100.0), // location
+                            ColSpec::fixed(130.0, 90.0),  // isp
+                            ColSpec::fixed(56.0, 46.0),   // count
+                            ColSpec::flex(1.3, 120.0),    // reason
+                            ColSpec::fixed(180.0, 145.0), // policy
+                        ];
+                        flex_table(ui, "watch_endpoints_table", table_w, WATCH_EP_COLS)
                             .striped(true)
                             .resizable(true)
                             .auto_shrink([false, false])
                             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                             .min_scrolled_height(table_h)
                             .max_scroll_height(table_h)
-                            .column(Column::initial(74.0).at_least(58.0).clip(true).resizable(true))
-                            .column(Column::initial(74.0).at_least(60.0).clip(true).resizable(true))
-                            .column(Column::initial(160.0).at_least(110.0).clip(true).resizable(true))
-                            .column(Column::initial(150.0).at_least(110.0).clip(true).resizable(true))
-                            .column(Column::initial(140.0).at_least(100.0).clip(true).resizable(true))
-                            .column(Column::initial(130.0).at_least(90.0).clip(true).resizable(true))
-                            .column(Column::initial(56.0).at_least(46.0).clip(true).resizable(true))
-                            .column(Column::initial(200.0).at_least(120.0).clip(true).resizable(true))
-                            .column(Column::initial(180.0).at_least(145.0).clip(true).resizable(true))
                             .header(26.0, |mut header| {
                                 for h in [
                                     s.col_risk,

@@ -4,9 +4,9 @@ use crate::api::DesktopEngine;
 use crate::storage::HistoryBucket;
 use crate::ui::format::format_bytes;
 use crate::ui::i18n::Strings;
+use crate::ui::table_layout::{flex_table, ColSpec};
 use crate::ui::theme::{aligned_row, centered_header_cell, ThemePalette};
 use eframe::egui::{self, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, StrokeKind, Vec2};
-use egui_extras::{Column, TableBuilder};
 use std::time::Instant;
 
 pub struct HistoryViewState {
@@ -99,19 +99,20 @@ impl HistoryViewState {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_width(inner_w);
-                        TableBuilder::new(ui)
-                            .id_salt("history_table")
+                        const HIST_COLS: &[ColSpec] = &[
+                            ColSpec::flex(1.0, 120.0),    // period
+                            ColSpec::fixed(130.0, 95.0),  // rx
+                            ColSpec::fixed(130.0, 95.0),  // tx
+                            ColSpec::fixed(130.0, 95.0),  // total
+                            ColSpec::fixed(160.0, 120.0), // ratio
+                        ];
+                        flex_table(ui, "history_table", inner_w, HIST_COLS)
                             .striped(true)
                             .resizable(true)
                             .auto_shrink([false, false])
                             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                             .min_scrolled_height(inner_h)
                             .max_scroll_height(inner_h)
-                            .column(Column::initial(170.0).at_least(120.0).clip(true).resizable(true))
-                            .column(Column::initial(130.0).at_least(95.0).clip(true).resizable(true))
-                            .column(Column::initial(130.0).at_least(95.0).clip(true).resizable(true))
-                            .column(Column::initial(130.0).at_least(95.0).clip(true).resizable(true))
-                            .column(Column::remainder().at_least(160.0).clip(true))
                             .header(26.0, |mut header| {
                         for h in [
                             s.hist_col_period,

@@ -8,11 +8,11 @@ use crate::security::{ConnectionRisk, RiskLevel};
 use crate::ui::format::{format_bytes, format_endpoint, format_rate_compact, RateUnit};
 use crate::ui::i18n::Strings;
 use crate::ui::security_view::risk_badge_style;
+use crate::ui::table_layout::{flex_table, ColSpec};
 use crate::ui::theme::{
     aligned_row, centered_header_cell, centered_sortable_header_cell, pill_badge_for, ThemePalette,
 };
 use eframe::egui::{self, RichText};
-use egui_extras::{Column, TableBuilder};
 use std::process::Command;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -338,25 +338,26 @@ impl ConnectionsViewState {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         ui.set_min_width(inner_w);
-                        TableBuilder::new(ui)
-                            .id_salt("conns_table")
+                        const CONN_COLS: &[ColSpec] = &[
+                            ColSpec::fixed(74.0, 58.0),   // risk
+                            ColSpec::fixed(62.0, 52.0),   // dir
+                            ColSpec::fixed(56.0, 46.0),   // proto
+                            ColSpec::fixed(98.0, 78.0),   // status
+                            ColSpec::flex(1.3, 110.0),    // process
+                            ColSpec::flex(1.3, 110.0),    // remote
+                            ColSpec::flex(1.0, 100.0),    // location
+                            ColSpec::flex(0.9, 90.0),     // isp
+                            ColSpec::fixed(140.0, 100.0), // local
+                            ColSpec::fixed(112.0, 88.0),  // flow
+                            ColSpec::fixed(168.0, 140.0), // policy
+                        ];
+                        flex_table(ui, "conns_table", inner_w, CONN_COLS)
                             .striped(true)
                             .resizable(true)
                             .auto_shrink([false, false])
                             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
                             .min_scrolled_height(inner_h)
                             .max_scroll_height(inner_h)
-                            .column(Column::initial(74.0).at_least(58.0).clip(true).resizable(true))
-                            .column(Column::initial(62.0).at_least(52.0).clip(true).resizable(true))
-                            .column(Column::initial(56.0).at_least(46.0).clip(true).resizable(true))
-                            .column(Column::initial(98.0).at_least(78.0).clip(true).resizable(true))
-                            .column(Column::initial(165.0).at_least(110.0).clip(true).resizable(true))
-                            .column(Column::initial(165.0).at_least(110.0).clip(true).resizable(true))
-                            .column(Column::initial(145.0).at_least(100.0).clip(true).resizable(true))
-                            .column(Column::initial(140.0).at_least(90.0).clip(true).resizable(true))
-                            .column(Column::initial(140.0).at_least(100.0).clip(true).resizable(true))
-                            .column(Column::initial(112.0).at_least(88.0).clip(true).resizable(true))
-                            .column(Column::remainder().at_least(168.0).clip(true))
                             .header(26.0, |mut header| {
                         let cols = [
                             (s.col_risk, ConnSortColumn::Risk),

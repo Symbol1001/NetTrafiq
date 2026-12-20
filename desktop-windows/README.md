@@ -2,7 +2,9 @@
 
 完全獨立的 **Windows 原生 GPU 桌面應用程式**（**100% 純 Rust + `egui`/`eframe` + Win32 IP Helper / Process API**），**零 Python、零 Node.js、零 WebView2 依賴**，單一可執行檔即可直接執行。
 
-授權：**[MIT](../LICENSE)** · 版本：`0.6.3` · 變更紀錄：[`../CHANGELOG.md`](../CHANGELOG.md)
+用途：讓一般人與資訊從業人員都能看懂本機連線、發現可疑外連，並做個人防護。上手路徑：總覽 → 即時連線 → 安全監看 → 追蹤／封鎖。
+
+授權：**[MIT](../LICENSE)** · 版本：`0.6.4` · 變更紀錄：[`../CHANGELOG.md`](../CHANGELOG.md)
 
 ## 特色
 - **真正原生 Windows GPU 介面（告別 WebView2）**：
@@ -17,17 +19,20 @@
   - **60fps 互動式向量世界地圖與即時波形**：預設以本機所在位置為顯示中心，支援以滑鼠游標為中心縮放（`1.0x`～`12.0x`）、1:1 拖曳平移、左右 ±180° 無縫循環、最短路徑跨洋弧線與城市點擊篩選。
   - **虛擬化高頻連線表格與原生右鍵選單**：支援風險等級標記（C2 高危／高風險／留意／正常）、欄位寬度拖曳調整、表頭點擊排序、凍結列表、可疑連線篩選；**快速政策**可一鍵**追蹤**／允許／封鎖；右鍵亦可**追蹤**、開啟程式位置、中斷 IPv4 TCP（`SetTcpEntry`，可經 UAC 提權幫手）、終止程序、複製 IP／路徑或建立規則。「追蹤」會切到「安全監看 → 監看模式 → 單一應用」。
   - **IPv4／IPv6 TCP 每連線／每程序流量（EStats）**：對既有 Socket 啟用 `SetPerTcpConnectionEStats`／`GetPerTcpConnectionEStats`（及 IPv6 對應 API），連線表顯示即時 ↓/↑；UDP／Listen 標示「未量測」。量測結果依 `app_path` 寫入 SQLite（`app_hourly_traffic`，保留 7 天；網卡小時彙總保留 90 天）。
-  - **安全監看（「安全監看」分頁，含即時風險／監看模式）**：
+  - 連線列目前顯示遠端 IP、地理位置與 ISP。政策庫保留 `remote_domain`，畫面還沒把目的地翻成網域名稱。
+  - **安全監看（「安全監看」分頁，含即時風險／監看模式／信任清單）**：
     - **離線 C2 威脅情資比對與到期提醒**：透過統一的「下載 / 更新離線資料庫」視窗一鍵下載免費開源清單（abuse.ch Feodo C2、Spamhaus DROP、Emerging Threats）或自訂放入 `.txt/.cidr` 至 `%LOCALAPPDATA%\NetTrafiq\threat_intel\`；可選開啟定期提醒（1 / 3 / 7 天），到期或缺檔只跳出視窗由使用者確認，不會靜默下載。
     - **離線數位簽章與高風險行為偵測**：透過 Win32 `WinVerifyTrust`（同時驗證 PE 內嵌簽章與 Windows `.cat` Catalog 簽章，並嚴格停用線上撤銷查驗，零外連）自動辨識無數位簽章程式、高風險目錄（`Temp`、`Downloads`、`node_modules`、`Users\Public`）、腳本工具（`powershell`/`python`/`node` 等）與常見 C2 異常埠外連。
+    - **深度偵測**（可關）：首次外連、短時間多目標、隧道／異常埠、低信任簽章、父程序鏈。
     - **即時風險（Tracking Log）**：累積 Medium 以上風險偵測為紀錄（時間欄在前、新→舊排序）；連線消失後仍保留一段時間；可清除；支援追蹤／中斷／封鎖／結束程序。
-    - **信任清單**：可檢視／移除已信任 App／IP（僅降低 Live Risk 噪音；**不是**防火牆 Allow，也不會解除 Deny）。
+    - **信任清單**：可檢視／移除已信任 App／IP（僅降低 Live Risk 噪音；**不是**防火牆 Allow，也不會解除 Deny）。`app_path` 比對不分大小寫。
+    - **今日安全摘要**可匯出 Markdown 與 UTF-8 BOM CSV 至 `reports/`。情資列顯示筆數、年齡與 SHA-256；超過 7 天以黃字提醒，不自動下載。
     - **監看模式**含兩種子模式（執行中會鎖定目前種類）：
       - **基線差異（Baseline Diff）**：鎖定目前連線為乾淨基線，只列出監看期間新出現的連網程式與陌生外連。
       - **單一應用（App Track）**：選擇程式後完整記錄其外連、埠口、地理／ISP、風險原因與事件時間軸；可從即時風險或即時連線一鍵進入。
     - 監看資料寫入 `%LOCALAPPDATA%\NetTrafiq\watch.db`；端點與時間軸可匯出 UTF-8 BOM CSV；表格欄位皆可拖曳拉寬。
   - **Defender 連動與提權切換**：Windows 預設將 `Deny` 政策同步為 **Windows Defender Firewall** 的 `NetTrafiq_*` 規則（應用程式路徑 + 遠端 IP/CIDR）；政策頁只顯示連動／系統防火牆狀態（無需勾選啟用）。管理員啟動會檢查並嘗試開啟系統防火牆；非管理員僅可監看；封鎖／修改防火牆政策需至「提升權限」以管理員重啟。**結束程式後仍保留** `NetTrafiq_*`（卸載或關閉連動時才清除）。啟動時若 `NetTrafiq_*` 數量與本機 Deny 紀錄不一致，**以防火牆規則為準**匯入政策庫。除錯可設 `NETTRAFIQ_ENFORCE=0` 關閉連動。
-  - **完整單機監控分頁**：總覽與世界地圖、即時連線明細、網卡介面、SQLite 歷史流量統計（逐時／逐日／逐月長條圖）、防火牆政策與新程式提醒。
+  - **完整單機監控分頁**：總覽、即時連線、網卡、歷史、提升權限、安全監看、防火牆政策。順序與 `Ctrl+1~7` 相同。
 - **純 Win32 API 零子行程採集**：
   - 網卡與 64 位元流量計數：`GetIfTable2` + `GetAdaptersAddresses`（以 `InterfaceLuid` 關聯，自動排除 NDIS Filter 重複計數）。
   - TCP / UDP 連線表：`GetExtendedTcpTable`、`GetExtendedUdpTable`（IPv4/IPv6，`*_OWNER_PID`）。
@@ -42,11 +47,11 @@
   - 兩類離線資料庫皆支援**可選到期提醒**（預設關閉：GeoIP 每月初、威脅 IP 每 1 / 3 / 7 天；背景每小時檢查是否到期）。到期或缺檔時只跳出提醒視窗，**不會靜默下載**，需使用者手動確認。亦可隨時自訂本機地圖中心座標。
   - **檢查更新**（說明 → 檢查更新…／關於視窗）：向 GitHub Releases 查詢；有新版時告知並可開啟 Release 頁（不自動下載安裝；預設不連外，可選每 7 天提醒）。
 - **本機持久化資料與可選 REST API**：
-  - 資料儲存於 `%LOCALAPPDATA%\NetTrafiq\`（`traffic.db`、`policy.db`、`watch.db`、`settings.json`、`origin.json`、`geoip\*.mmdb`、`threat_intel\*.txt`、`exports\*.csv`；若偵測到舊版 `%LOCALAPPDATA%\netmon-desktop\` 會自動移轉既有資料庫）。
-  - **本機 REST API 預設關閉**（`127.0.0.1:8765`）；於「檢視」選單勾選或設 `NETTRAFIQ_HTTP=1` 啟用。啟用後除 `/api/v1/health` 外需 Bearer／`X-NetTrafiq-Token`（權杖檔預設僅目前使用者可讀寫）。
+  - 資料儲存於 `%LOCALAPPDATA%\NetTrafiq\`（`traffic.db`、`policy.db`、`watch.db`、`settings.json`、`origin.json`、`api_token.txt`、`geoip\*.mmdb`、`threat_intel\*.txt`、`exports\*.csv`、`reports\`；若偵測到舊版 `%LOCALAPPDATA%\netmon-desktop\` 會自動移轉既有資料庫）。
+  - **本機 REST API 預設關閉**（`127.0.0.1:8765`）；於「檢視」選單勾選或設 `NETTRAFIQ_HTTP=1` 啟用。啟用後除 `/`、`/desktop`、`/api/v1/health` 外需 Bearer／`X-NetTrafiq-Token`（權杖檔預設僅目前使用者可讀寫）。`/` 與 `/desktop` 回 JSON 端點清單，主 UI 不走這條。
   - 主題可跟隨 Windows「應用程式深淺色」；縮至系統匣且未開懸浮條時停止 GPU 重繪，採集維持約 1 秒一次。
 - **防火牆執行層**：內建 `WindowsWfpEnforceService`，預設連動 Defender（`Deny` → `NetTrafiq_*`）。**寫入／編輯封鎖政策需管理員進程**（非管理員唯讀）；中斷 TCP／結束程序在非管理員時可能另彈 UAC 幫手；`SetTcpEntry` 僅 IPv4 TCP。結束後保留 `NetTrafiq_*`（卸載／關閉連動才清除）。`native/` 預留未來 WFP Callout。
-- **發行／安裝**：`.\pack.ps1` 產出可攜式 exe／ZIP，若設定 `NETTRAFIQ_SIGN_CERT` 會以 `signtool` 做時間戳 Authenticode 簽章；同目錄附 `install.ps1`／`uninstall.ps1`（卸載會嘗試清掉防火牆規則與捷徑）。
+- **發行／安裝**：`.\pack.ps1` 產出可攜式 exe／ZIP，若設定 `NETTRAFIQ_SIGN_CERT` 會以 `signtool` 做時間戳 Authenticode 簽章；同目錄附 `install.ps1`／`uninstall.ps1`。`install.ps1` 會把程式裝到 `%LOCALAPPDATA%\NetTrafiq\app\` 並建立開始功能表捷徑，同時提示可自行把捷徑複製到 Startup。程式不會自動開啟開機啟動。卸載會嘗試清掉防火牆規則與捷徑。
 
 ## Authenticode 程式碼簽章（發行用）
 
@@ -122,7 +127,14 @@ NetTrafiq 預設為 **100% 純離線模式（零背景對外連線、零遙測�
 | **C2 威脅情資** | **Spamhaus DROP**（`spamhaus-drop.txt`） | `https://www.spamhaus.org/drop/drop.txt` | `%LOCALAPPDATA%\NetTrafiq\threat_intel\spamhaus-drop.txt` | 離線比對惡意 CIDR 網段；同上觸發條件 |
 | **C2 威脅情資** | **Emerging Threats Compromised IPs**（`emerging-compromised.txt`） | `https://rules.emergingthreats.net/blockrules/compromised-ips.txt` | `%LOCALAPPDATA%\NetTrafiq\threat_intel\emerging-compromised.txt` | 離線比對已知遭入侵之惡意主機 IP；同上觸發條件 |
 
-> **註**：下載 GeoIP 時會先以輕量 `HEAD` 確認 `download.db-ip.com` 最新釋出月份（`{YYYY-MM}`），若本機已是最新版則跳過下載；上述以外無任何其他外連請求。
+> **註**：下載 GeoIP 時會先以輕量 `HEAD` 確認 `download.db-ip.com` 最新釋出月份（`{YYYY-MM}`），若本機已是最新版則跳過下載。
+
+除上表的手動下載外，只有使用者主動操作時才會再連外：
+
+| 動作 | 來源 | 觸發時機 |
+| :--- | :--- | :--- |
+| Public IP | `https://api.ipify.org/`，失敗再試 `https://icanhazip.com/` | 點頂部 Public IP 旋轉圖標 |
+| 檢查更新 | `https://api.github.com/repos/Symbol1001/NetTrafiq/releases/latest` | 說明選單或關於視窗手動檢查；可選每 7 天提醒，不自動下載安裝 |
 
 ## 資料授權與致謝（Data Attribution）
 - **離線 IP 地理定位資料庫**：[IP Geolocation by DB-IP](https://db-ip.com)（DB-IP Lite City / ASN，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）；亦相容使用者自行提供之 MaxMind GeoLite2 `.mmdb`。

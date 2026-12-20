@@ -68,11 +68,13 @@ cd desktop-windows
 
 | 類別 | 檔案 | 官方來源 | 本機路徑 | 時機 |
 | :--- | :--- | :--- | :--- | :--- |
-| **離線 GeoIP** | DB-IP City Lite（CC BY 4.0） | `https://download.db-ip.com/free/dbip-city-lite-{YYYY-MM}.mmdb.gz` | `%LOCALAPPDATA%\NetTrafiq\geoip\` | 手動／每月自動更新 |
+| **離線 GeoIP** | DB-IP City Lite（CC BY 4.0） | `https://download.db-ip.com/free/dbip-city-lite-{YYYY-MM}.mmdb.gz` | `%LOCALAPPDATA%\NetTrafiq\geoip\` | 手動；可選每月提醒，不會靜默下載 |
 | **離線 GeoIP** | DB-IP ASN Lite（CC BY 4.0） | `https://download.db-ip.com/free/dbip-asn-lite-{YYYY-MM}.mmdb.gz` | 同上 | ISP／ASN |
-| **C2 情資** | Feodo／Spamhaus／Emerging Threats | 見英文版完整 URL | `%LOCALAPPDATA%\NetTrafiq\threat_intel\` | 手動／定期更新 |
+| **C2 情資** | Feodo／Spamhaus／Emerging Threats | 見英文版完整 URL | `%LOCALAPPDATA%\NetTrafiq\threat_intel\` | 手動確認後下載；可選到期提醒 |
 
-> **承諾：** 除上述使用者明確觸發之公開資料外，不做其他對外連線。
+除上述由你確認的下載外，只有你主動操作時才會再連外：點 Public IP 旋轉圖標會查詢公網 IP；說明選單或關於視窗可手動檢查 GitHub Releases（可選每 7 天提醒，不自動下載安裝）。
+
+> **承諾：** 預設維持離線。資料庫下載、Public IP 與更新檢查都只在你觸發或確認提醒後進行。
 
 ---
 
