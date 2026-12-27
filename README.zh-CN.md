@@ -48,7 +48,7 @@ cd desktop-windows
 ## 应用界面截图
 
 <p align="center">
-  <img src="assets/screenshot-overview.png" alt="NetTrafiq v0.6.6 Windows 桌面版总览界面" width="100%">
+  <img src="assets/screenshot-overview.png" alt="NetTrafiq v0.6.7 Windows 桌面版总览界面" width="100%">
 </p>
 
 ---

@@ -294,46 +294,93 @@ impl WorldMapWidget {
         let mut open_geoip = false;
         let mut toolbar_zoom_factor: Option<f32> = None;
 
-        // Compact map toolbar (strict Y-axis alignment)
-        aligned_row(ui, 26.0, |ui| {
+        // Compact borderless map toolbar
+        aligned_row(ui, 24.0, |ui| {
             ui.label(
                 egui::RichText::new(s.map_title)
                     .strong()
                     .color(p.text_primary)
-                    .size(13.5),
+                    .size(12.5),
             );
             ui.label(
                 egui::RichText::new(format!("{:.1}x", self.zoom))
                     .monospace()
-                    .color(p.accent)
-                    .size(11.5),
+                    .color(p.text_muted)
+                    .size(11.0),
             );
+            if !geo.origin.label.is_empty() {
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(&geo.origin.label)
+                        .color(p.text_muted)
+                        .size(11.0),
+                );
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (geo_btn_text, geo_btn_col) = if !geo.db_status.city_loaded {
-                    (s.map_install_geoip, p.warning)
-                } else if geo.db_status.update_recommended {
-                    (s.map_update_avail, p.warning)
-                } else {
-                    (s.map_update_geoip, p.text_secondary)
-                };
+                ui.spacing_mut().item_spacing.x = 4.0;
+                if !geo.db_status.city_loaded {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(s.map_install_geoip)
+                                    .color(p.warning)
+                                    .size(11.0),
+                            )
+                            .frame(false),
+                        )
+                        .clicked()
+                    {
+                        open_geoip = true;
+                    }
+                }
                 if ui
-                    .button(egui::RichText::new(geo_btn_text).color(geo_btn_col).size(11.5))
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(s.map_global)
+                                .color(p.text_secondary)
+                                .size(11.0),
+                        )
+                        .frame(false),
+                    )
                     .clicked()
                 {
-                    open_geoip = true;
-                }
-                if ui.button(egui::RichText::new(s.map_global).size(11.5)).clicked() {
                     self.reset_view_on_origin(geo.origin.lon, geo.origin.lat);
                 }
-                if ui.button(egui::RichText::new(s.map_origin).size(11.5)).clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new(s.map_origin)
+                                .color(p.text_secondary)
+                                .size(11.0),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+                {
                     if let (Some(lon), Some(lat)) = (geo.origin.lon, geo.origin.lat) {
                         self.focus_lon_lat(lon, lat, 2.8);
                     }
                 }
-                if ui.button("－").clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("－").color(p.text_secondary).size(11.5),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+                {
                     toolbar_zoom_factor = Some(0.76);
                 }
-                if ui.button("＋").clicked() {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("＋").color(p.text_secondary).size(11.5),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+                {
                     toolbar_zoom_factor = Some(1.32);
                 }
             });
@@ -372,8 +419,8 @@ impl WorldMapWidget {
 
         let painter = ui.painter_at(rect);
 
-        // Ocean background (adapts to Light & Dark mode)
-        painter.rect_filled(rect, CornerRadius::same(8), p.map_ocean);
+        // Ocean background (sharp edge inside split pane)
+        painter.rect_filled(rect, CornerRadius::same(2), p.map_ocean);
 
         let shifts = self.visible_x_shifts();
         let half_vis_x = 0.5 / self.zoom;
@@ -525,13 +572,13 @@ impl WorldMapWidget {
                     {
                         let pts = build_arc_points(src, dst, 22);
                         let line_col = if is_selected {
-                            Color32::from_rgba_unmultiplied(arc_col.r(), arc_col.g(), arc_col.b(), 220)
+                            Color32::from_rgba_unmultiplied(arc_col.r(), arc_col.g(), arc_col.b(), 200)
                         } else {
-                            Color32::from_rgba_unmultiplied(arc_col.r(), arc_col.g(), arc_col.b(), 105)
+                            Color32::from_rgba_unmultiplied(arc_col.r(), arc_col.g(), arc_col.b(), 78)
                         };
                         painter.add(Shape::line(
                             pts.clone(),
-                            Stroke::new(if is_selected { 2.0_f32 } else { 1.2_f32 }, line_col),
+                            Stroke::new(if is_selected { 1.5_f32 } else { 0.9_f32 }, line_col),
                         ));
 
                         let pulse_t = if is_in { 1.0 - anim_t } else { anim_t };
@@ -541,7 +588,7 @@ impl WorldMapWidget {
                         let frac = idx_f - (i0 as f32);
                         let pulse_pos = pts[i0].lerp(pts[i1], frac);
                         if rect.expand(8.0).contains(pulse_pos) {
-                            painter.circle_filled(pulse_pos, 2.6, arc_col);
+                            painter.circle_filled(pulse_pos, 1.8, arc_col);
                         }
                     }
                 }
@@ -550,15 +597,12 @@ impl WorldMapWidget {
                     continue;
                 }
 
+                let dot_r = (radius * 0.72).clamp(2.4, 4.8);
                 if is_selected {
-                    painter.circle_stroke(dst, radius + 4.5, Stroke::new(1.5_f32, p.warning));
+                    painter.circle_stroke(dst, dot_r + 3.5, Stroke::new(1.3_f32, p.warning));
                 }
-                painter.circle_filled(
-                    dst,
-                    radius + 2.5,
-                    Color32::from_rgba_unmultiplied(arc_col.r(), arc_col.g(), arc_col.b(), 45),
-                );
-                painter.circle_filled(dst, radius, arc_col);
+                painter.circle_filled(dst, dot_r, arc_col);
+                painter.circle_stroke(dst, dot_r, Stroke::new(0.8_f32, p.map_ocean));
 
                 if let Some(hp) = response.hover_pos() {
                     if hp.distance(dst) <= (radius + 7.0) {
@@ -582,71 +626,32 @@ impl WorldMapWidget {
                 if !rect.expand(24.0).contains(src) {
                     continue;
                 }
-                let pulse_r = 6.0 + anim_t * 10.0;
-                let pulse_a = ((1.0 - anim_t) * 140.0) as u8;
+                let pulse_r = 4.5 + anim_t * 6.5;
+                let pulse_a = ((1.0 - anim_t) * 90.0) as u8;
                 painter.circle_stroke(
                     src,
                     pulse_r,
                     Stroke::new(
-                        1.4_f32,
+                        1.0_f32,
                         Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), pulse_a),
                     ),
                 );
-                painter.circle_filled(src, 4.8, p.accent);
-                painter.circle_stroke(src, 4.8, Stroke::new(1.2_f32, p.bg_panel));
+                painter.circle_filled(src, 3.6, p.accent);
+                painter.circle_stroke(src, 3.6, Stroke::new(1.0_f32, p.map_ocean));
             }
         }
 
-        // HUD top-left origin chip + offline .mmdb status chip
-        let origin_text = format!("{}{}", s.map_origin_prefix, geo.origin.label);
-        draw_hud_chip(
-            &painter,
-            Pos2::new(rect.left() + 10.0, rect.top() + 10.0),
-            &origin_text,
-            p.accent,
-            p,
-        );
-
-        let (db_label, db_dot) = if geo.db_status.city_loaded {
-            let city_name = geo
-                .db_status
-                .city_db_type
-                .as_deref()
-                .unwrap_or("Local MMDB");
-            let date_part = geo
-                .db_status
-                .city_build_date
-                .as_deref()
-                .map(|d| format!(" {d}"))
-                .unwrap_or_default();
-            let suffix = if geo.db_status.asn_loaded { " + ASN" } else { "" };
-            let dot = if geo.db_status.update_recommended {
-                p.warning
-            } else {
-                p.success
-            };
-            (format!("GeoIP: {city_name}{date_part}{suffix}"), dot)
+        // Quiet bottom-left hovered country / approx note (no floating HUD chips)
+        let footer_note = if let Some(ref country) = self.hovered_country {
+            format!("{country}   {}" , s.map_approx_note)
         } else {
-            (s.geo_no_db.to_string(), p.warning)
+            s.map_approx_note.to_string()
         };
-        draw_hud_chip(
-            &painter,
-            Pos2::new(rect.left() + 10.0, rect.top() + 36.0),
-            &db_label,
-            db_dot,
-            p,
-        );
-
-        // HUD bottom-left legend + hovered country
-        let mut legend = s.map_legend.to_string();
-        if let Some(ref country) = self.hovered_country {
-            legend = format!("{country}   |   {legend}");
-        }
         painter.text(
-            Pos2::new(rect.left() + 10.0, rect.bottom() - 8.0),
+            Pos2::new(rect.left() + 8.0, rect.bottom() - 6.0),
             egui::Align2::LEFT_BOTTOM,
-            format!("{}  ·  {}", legend, s.map_approx_note),
-            FontId::proportional(11.0),
+            footer_note,
+            FontId::proportional(10.5),
             p.text_muted,
         );
 
@@ -719,6 +724,7 @@ impl WorldMapWidget {
     }
 }
 
+#[allow(dead_code)]
 fn draw_hud_chip(
     painter: &egui::Painter,
     pos: Pos2,

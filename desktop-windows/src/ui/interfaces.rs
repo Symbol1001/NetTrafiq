@@ -69,8 +69,8 @@ impl InterfacesViewState {
         egui::Frame::new()
             .fill(p.bg_panel)
             .stroke(egui::Stroke::new(1.0_f32, p.border_subtle))
-            .corner_radius(egui::CornerRadius::same(8))
-            .inner_margin(egui::Margin::same(6))
+            .corner_radius(egui::CornerRadius::same(2))
+            .inner_margin(egui::Margin::same(4))
             .show(ui, |ui| {
                 let inner_w = (avail_w - 14.0).max(200.0);
                 let inner_h = (avail_h - 14.0).max(160.0);

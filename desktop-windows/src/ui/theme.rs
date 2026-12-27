@@ -131,9 +131,9 @@ fn dark_palette() -> ThemePalette {
         bg_active: Color32::from_rgb(39, 49, 63),      // #27313F muted slate selection
         bg_chart: Color32::from_rgb(16, 17, 20),       // #101114 plot canvas
         bg_menubar: Color32::from_rgb(22, 23, 27),     // #16171B menu bar
-        border_subtle: Color32::from_rgb(46, 49, 58),  // #2E313A hairline border
-        border_strong: Color32::from_rgb(66, 71, 84),  // #424754 strong divider
-        border_accent: Color32::from_rgb(91, 155, 213),// #5B9BD5 steel-blue focus
+        border_subtle: Color32::from_rgb(33, 36, 43),  // #21242B Swiss hairline
+        border_strong: Color32::from_rgb(52, 56, 66),  // #343842 divider
+        border_accent: Color32::from_rgb(88, 146, 204),// #5892CC restrained steel blue
 
         text_primary: Color32::from_rgb(233, 236, 241),  // #E9ECF1 clean off-white
         text_secondary: Color32::from_rgb(178, 184, 196),// #B2B8C4 calm secondary
@@ -150,9 +150,9 @@ fn dark_palette() -> ThemePalette {
         violet: Color32::from_rgb(152, 132, 206),  // #9884CE muted lavender
         teal: Color32::from_rgb(75, 161, 150),     // #4BA196 slate teal
 
-        map_ocean: Color32::from_rgb(17, 19, 23),
-        map_grid: Color32::from_rgba_unmultiplied(255, 255, 255, 10),
-        map_equator: Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+        map_ocean: Color32::from_rgb(16, 18, 22),
+        map_grid: Color32::from_rgba_unmultiplied(255, 255, 255, 5),
+        map_equator: Color32::from_rgba_unmultiplied(255, 255, 255, 11),
         map_land: Color32::from_rgb(44, 48, 57),
         map_land_active: Color32::from_rgba_unmultiplied(91, 155, 213, 145),
         map_hud_bg: Color32::from_rgba_unmultiplied(24, 26, 31, 232),
@@ -231,31 +231,31 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     );
     visuals.selection.stroke = Stroke::new(1.0_f32, p.border_accent);
     visuals.window_stroke = Stroke::new(1.0_f32, p.border_subtle);
-    visuals.window_corner_radius = CornerRadius::same(10);
+    visuals.window_corner_radius = CornerRadius::same(6);
 
     visuals.widgets.noninteractive.bg_fill = p.bg_card;
     visuals.widgets.noninteractive.weak_bg_fill = p.bg_panel;
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border_subtle);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(7);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(4);
 
     visuals.widgets.inactive.bg_fill = p.bg_surface;
     visuals.widgets.inactive.weak_bg_fill = p.bg_card;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border_subtle);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_secondary);
-    visuals.widgets.inactive.corner_radius = CornerRadius::same(7);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(4);
 
     visuals.widgets.hovered.bg_fill = p.bg_hover;
     visuals.widgets.hovered.weak_bg_fill = p.bg_hover;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_accent);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.border_strong);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.hovered.corner_radius = CornerRadius::same(7);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(4);
 
     visuals.widgets.active.bg_fill = p.bg_active;
     visuals.widgets.active.weak_bg_fill = p.bg_active;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.border_accent);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
-    visuals.widgets.active.corner_radius = CornerRadius::same(7);
+    visuals.widgets.active.corner_radius = CornerRadius::same(4);
 
     ctx.set_visuals(visuals);
 
@@ -270,22 +270,22 @@ pub fn card_frame_for(p: ThemePalette) -> egui::Frame {
     egui::Frame::new()
         .fill(p.bg_panel)
         .stroke(Stroke::new(1.0_f32, p.border_subtle))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(egui::Margin::same(12))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(10, 8))
 }
 
 pub fn pill_badge_for(ui: &mut egui::Ui, text: &str, color: Color32, mode: ThemeMode) {
-    let fill_alpha = if mode.is_dark() { 22 } else { 20 };
-    let border_alpha = if mode.is_dark() { 78 } else { 115 };
+    let fill_alpha = if mode.is_dark() { 18 } else { 16 };
+    let border_alpha = if mode.is_dark() { 44 } else { 64 };
     let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), fill_alpha);
     let border = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), border_alpha);
     egui::Frame::new()
         .fill(fill)
         .stroke(Stroke::new(1.0_f32, border))
-        .corner_radius(CornerRadius::same(5))
-        .inner_margin(egui::Margin::symmetric(7, 3))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(egui::Margin::symmetric(6, 2))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).color(color).size(11.0).strong());
+            ui.label(egui::RichText::new(text).color(color).size(11.0));
         });
 }
 

@@ -4,15 +4,15 @@
 
 用途：讓一般人與資訊從業人員都能看懂本機連線、發現可疑外連，並做個人防護。上手路徑：總覽 → 即時連線 → 安全防護 → 追蹤／封鎖。
 
-授權：**[MIT](../LICENSE)** · 版本：`0.6.6` · 變更紀錄：[../CHANGELOG.md](../CHANGELOG.md)
+授權：**[MIT](../LICENSE)** · 版本：`0.6.7` · 變更紀錄：[../CHANGELOG.md](../CHANGELOG.md)
 
-公開 `v0.6.6` 提供 `NetTrafiq-windows-x64-portable.zip`、`NetTrafiq.exe`、`install.ps1`、`uninstall.ps1`。這個公開包沒有 Authenticode 簽章，第一次執行時 SmartScreen 可能會警告。
+公開 `v0.6.7` 提供 `NetTrafiq-windows-x64-portable.zip`、`NetTrafiq.exe`、`install.ps1`、`uninstall.ps1`。這個公開包沒有 Authenticode 簽章，第一次執行時 SmartScreen 可能會警告。
 
 ## 特色
 - **真正原生 Windows GPU 介面（告別 WebView2）**：
   - 移除 WebView2 與網頁殼層，UI 直接從記憶體零拷貝讀取採集引擎資料，低記憶體佔用且無 DOM 閃爍。
   - **現代化 App Shell 介面、炭黑深色／白天雙主題與四國語言即時切換**：
-    - 採用左側分組導覽側邊欄（即時監控／安全防護）搭配純向量 GPU 圖示、左側色條 KPI 卡片與視窗彈出背景遮罩（Modal Scrim）；頂部採兩列配置，主機資訊以獨立的 **`Hostname: xxx | LAN IP: xxx | Public IP: - | OS: xxx`** 資訊列呈現（Public IP 預設不探測，點 8pt 旋轉圖標才查詢），即使縮至最小視窗寬度（`980px`）也絕不重疊。
+    - 採用左側分組導覽側邊欄（流量監控／安全與控管）搭配純向量 GPU 圖示、單行原生無框工具列、滿版貼邊 4 欄數據帶（Telemetry Strip）與 1px 細線 Split-Pane 分區；主機資訊（`Hostname / LAN IP / Public IP / OS`，Public IP 預設不探測）收於底部原生狀態列，視窗縮至最小寬度（`980px`）也絕不重疊。
     - 支援 **炭黑石墨深色模式（Dark）**（中性低彩度 Windows Fluent / Linear 風格，無高飽和霓虹刺眼感）與 **白天模式（Light）** 一鍵即時切換（全介面、世界地圖、即時波形、歷史圖表與桌面懸浮網速條同步套用，雙模式皆符合 WCAG AA 對比標準），並自動持久化至 `%LOCALAPPDATA%\NetTrafiq\settings.json`。
     - 支援 **繁體中文（zh-TW）／简体中文（zh-CN）／English（en）／日本語（ja）** 四國語言免重啟即時切換（內建 Windows 中日文字型 fallback 堆疊）。
     - 全頁式資料表格統一規範：**表頭與資料一致靠左對齊**、短欄固定、長文字欄依視窗可用寬度按權重分配；視窗明顯變寬或變窄時重新分配，欄位仍可手拖拉寬（超過視窗自動啟用水平捲動）。表格寬度自動撐滿並跟隨視窗縮放（無多餘雙層外框），且所有同行按鈕、下拉選單、標籤與輸入框均嚴格對齊 Y 軸。
@@ -50,7 +50,7 @@
   - 徹底移除任何對外 HTTP 查詢（零 `ip-api.com` 外連），改以 Rust `maxminddb`（`mmap`）直接讀取本機 `.mmdb` 資料庫（相容 **DB-IP City/ASN Lite** 與 **MaxMind GeoLite2-City/ASN**），零延遲解析國家、城市、座標與 ISP/ASN。
   - 自動搜尋 `%LOCALAPPDATA%\NetTrafiq\geoip\`、執行檔旁 `geoip\`；首次啟動若未偵測到 `.mmdb`，**程式內會主動彈出統一的「下載 / 更新離線資料庫」視窗**，可一次或分別下載 **GeoIP** 與 **威脅 IP 情資**（內建 Windows WinHTTP 串流進度條、取消與自動解壓熱重載；不下載則維持 100% 純離線）。
   - 兩類離線資料庫皆支援**可選到期提醒**（預設關閉：GeoIP 每月初、威脅 IP 每 1 / 3 / 7 天；背景每小時檢查是否到期）。到期或缺檔時只跳出提醒視窗，**不會靜默下載**，需使用者手動確認。亦可隨時自訂本機地圖中心座標。
-  - **檢查更新**（說明 → 檢查更新…／關於視窗）：向公開 GitHub `Symbol1001/NetTrafiq` Releases 查詢。目前最新發行是 Windows 桌面版 `v0.6.6`。有新版時告知並可開啟 Release 頁（不自動下載安裝；預設不連外，可選每 7 天提醒）。
+  - **檢查更新**（說明 → 檢查更新…／關於視窗）：向公開 GitHub `Symbol1001/NetTrafiq` Releases 查詢。目前最新發行是 Windows 桌面版 `v0.6.7`。有新版時告知並可開啟 Release 頁（不自動下載安裝；預設不連外，可選每 7 天提醒）。
 - **本機持久化資料與可選 REST API**：
   - 資料儲存於 `%LOCALAPPDATA%\NetTrafiq\`（`traffic.db`、`policy.db`、`watch.db`、`settings.json`、`origin.json`、`api_token.txt`、`geoip\*.mmdb`、`threat_intel\*.txt`、`exports\*.csv`、`reports\`；若偵測到舊版 `%LOCALAPPDATA%\netmon-desktop\` 會自動移轉既有資料庫）。
   - **本機 REST API 預設關閉**（`127.0.0.1:8765`）；於「檢視」選單勾選或設 `NETTRAFIQ_HTTP=1` 啟用。啟用後除 `/`、`/desktop`、`/api/v1/health` 外需 Bearer／`X-NetTrafiq-Token`（權杖檔預設僅目前使用者可讀寫）。`/` 與 `/desktop` 回 JSON 端點清單，主 UI 不走這條。
@@ -77,7 +77,7 @@ $env:NETTRAFIQ_SIGN_CERT = "ABCDEF0123456789..."
 Get-AuthenticodeSignature .\dist\NetTrafiq.exe   # Status 應為 Valid
 ```
 
-未設定 `NETTRAFIQ_SIGN_CERT` 時會跳過簽章。目前公開的 `v0.6.6` 就是未簽章建置。本機測試可用自簽 Code Signing 憑證；之後的公開發行請使用 CA 核發之正式憑證（一般 SSL 憑證無效）。
+未設定 `NETTRAFIQ_SIGN_CERT` 時會跳過簽章。目前公開的 `v0.6.7` 就是未簽章建置。本機測試可用自簽 Code Signing 憑證；之後的公開發行請使用 CA 核發之正式憑證（一般 SSL 憑證無效）。
 
 ## 建置依賴（Windows 10 / 11）
 - **Visual Studio 2022 Build Tools（MSVC C++ + Windows SDK）**：
@@ -139,7 +139,7 @@ NetTrafiq 預設為 **100% 純離線模式（零背景對外連線、零遙測�
 | 動作 | 來源 | 觸發時機 |
 | :--- | :--- | :--- |
 | Public IP | `https://api.ipify.org/`，失敗再試 `https://icanhazip.com/` | 點頂部 Public IP 旋轉圖標 |
-| 檢查更新 | `https://api.github.com/repos/Symbol1001/NetTrafiq/releases/latest` | 說明選單或關於視窗手動檢查；目前公開最新發行是 Windows `v0.6.6`。可選每 7 天提醒，不自動下載安裝 |
+| 檢查更新 | `https://api.github.com/repos/Symbol1001/NetTrafiq/releases/latest` | 說明選單或關於視窗手動檢查；目前公開最新發行是 Windows `v0.6.7`。可選每 7 天提醒，不自動下載安裝 |
 
 ## 資料授權與致謝（Data Attribution）
 - **離線 IP 地理定位資料庫**：[IP Geolocation by DB-IP](https://db-ip.com)（DB-IP Lite City / ASN，[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)）；亦相容使用者自行提供之 MaxMind GeoLite2 `.mmdb`。

@@ -48,7 +48,7 @@ Dozens of apps talk on the network in the background, yet users often only see â
 ## Screenshot
 
 <p align="center">
-  <img src="assets/screenshot-overview.png" alt="NetTrafiq v0.6.6 Windows Desktop Overview" width="100%">
+  <img src="assets/screenshot-overview.png" alt="NetTrafiq v0.6.7 Windows Desktop Overview" width="100%">
 </p>
 
 ---

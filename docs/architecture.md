@@ -19,4 +19,4 @@
 | **發行格式** | `NetTrafiq.app`、`.dmg`、`.zip` | `.AppImage`、`.deb` | 單一原生可攜式 `NetTrafiq.exe` / `.zip` |
 | **防火牆執行層** | `NEFilterDataProvider` stub（未來 Swift System Extension + XPC；目前 fail-open）+ `kill(SIGTERM)` 終止程序 | `nftables` / eBPF（`polkit` + `CAP_NET_ADMIN` helper） | 預設連動 Windows Defender Firewall（`Deny` → `NetTrafiq_*`；結束後保留；`NETTRAFIQ_ENFORCE=0` 可關）+ **管理員進程**寫入政策 + 可選 UAC 幫手（僅中斷 TCP／結束程序）+ `SetTcpEntry` + 未來 WFP Callout |
 
-公開 Windows 桌面版目前為 `0.6.6`。透過 Win32 `dnsapi.dll`（`DNS_QUERY_NO_WIRE_QUERY`）與系統 `hosts` 檔離線解析本機 DNS 快取，連線列顯示 `網域 (IP:Port)`、地理位置與 ISP，政策庫支援 `remote_domain` 自動帶入與精確／萬用字元比對。總覽頁提供今日狀態摘要與今日應用排行，歷史頁支援依應用排行，安全防護頁提供技術／白話兩種今日報告匯出與系統匣高風險通知，工具選單提供預設關閉之開機自動啟動（`--minimized`）。資料表採短欄固定、長文字欄依視窗寬度分配。本機 API 預設關閉，啟用後需權杖。離線資料庫到期只提醒，由使用者確認後才下載。
+公開 Windows 桌面版目前為 `0.6.7`（採滿版貼邊 Split-Pane 原生介面、Ghost 無框工具列與全 7 分頁收斂）。透過 Win32 `dnsapi.dll`（`DNS_QUERY_NO_WIRE_QUERY`）與系統 `hosts` 檔離線解析本機 DNS 快取，連線列顯示 `網域 (IP:Port)`、地理位置與 ISP，政策庫支援 `remote_domain` 自動帶入與精確／萬用字元比對。總覽頁提供今日狀態摘要與今日應用排行，歷史頁支援依應用排行，安全防護頁提供技術／白話兩種今日報告匯出與系統匣高風險通知，工具選單提供預設關閉之開機自動啟動（`--minimized`）。資料表採短欄固定、長文字欄依視窗寬度分配。本機 API 預設關閉，啟用後需權杖。離線資料庫到期只提醒，由使用者確認後才下載。

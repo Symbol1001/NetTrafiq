@@ -145,8 +145,8 @@ impl HistoryViewState {
         egui::Frame::new()
             .fill(p.bg_panel)
             .stroke(Stroke::new(1.0_f32, p.border_subtle))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(egui::Margin::same(6))
+            .corner_radius(CornerRadius::same(2))
+            .inner_margin(egui::Margin::same(4))
             .show(ui, |ui| {
                 let inner_w = (avail_w - 14.0).max(200.0);
                 let inner_h = (avail_h - 14.0).max(120.0);
@@ -263,8 +263,8 @@ impl HistoryViewState {
             egui::Frame::new()
                 .fill(p.bg_panel)
                 .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(egui::Margin::same(20))
+                .corner_radius(CornerRadius::same(2))
+                .inner_margin(egui::Margin::same(16))
                 .show(ui, |ui| {
                     ui.vertical_centered(|ui| {
                         ui.label(RichText::new(s.hist_apps_empty).color(p.text_muted).size(12.5));
@@ -286,8 +286,8 @@ impl HistoryViewState {
         egui::Frame::new()
             .fill(p.bg_panel)
             .stroke(Stroke::new(1.0_f32, p.border_subtle))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(egui::Margin::same(6))
+            .corner_radius(CornerRadius::same(2))
+            .inner_margin(egui::Margin::same(4))
             .show(ui, |ui| {
                 let inner_w = (avail_w - 14.0).max(200.0);
                 let inner_h = (avail_h - 14.0).max(140.0);
@@ -429,10 +429,10 @@ fn draw_history_bars(
     let desired = Vec2::new(ui.available_width().max(200.0), height);
     let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, CornerRadius::same(8), p.bg_chart);
+    painter.rect_filled(rect, CornerRadius::same(2), p.bg_chart);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(8),
+        CornerRadius::same(2),
         Stroke::new(1.0_f32, p.border_subtle),
         StrokeKind::Inside,
     );

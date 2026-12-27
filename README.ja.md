@@ -48,7 +48,7 @@ cd desktop-windows
 ## スクリーンショット
 
 <p align="center">
-  <img src="assets/screenshot-overview.png" alt="NetTrafiq v0.6.6 Windows デスクトップ画面" width="100%">
+  <img src="assets/screenshot-overview.png" alt="NetTrafiq v0.6.7 Windows デスクトップ画面" width="100%">
 </p>
 
 ---

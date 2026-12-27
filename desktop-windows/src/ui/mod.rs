@@ -1948,37 +1948,50 @@ impl NetTrafiqApp {
         let cur_theme = self.geoip_settings.theme;
         let cur_lang = self.geoip_settings.language;
 
-        // Row 1: Brand identity (left) + Command controls (right) — never overlaps even at min width (980px)
-        ui.horizontal(|ui| {
-            // Brand + Subtitle
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(APP_NAME).strong().color(p.accent).size(16.5));
-                    pill_badge_for(ui, &format!("v{APP_VERSION}"), p.accent, p.mode);
-                });
-                ui.label(RichText::new(APP_SUBTITLE).color(p.text_muted).size(10.5));
-            });
+        // Slim single-row native toolbar (30px height, zero landing-page bloat)
+        aligned_row(ui, 28.0, |ui| {
+            // Left: restrained app wordmark + muted version + quiet live indicator dot
+            ui.label(
+                RichText::new(APP_NAME)
+                    .strong()
+                    .color(p.text_primary)
+                    .size(14.5),
+            );
+            ui.label(
+                RichText::new(format!("v{APP_VERSION}"))
+                    .monospace()
+                    .color(p.text_muted)
+                    .size(11.0),
+            );
+            telemetry_vsep(ui, p);
+            let (dot_col, status_txt, status_col) = if paused {
+                (p.warning, s.status_paused, p.warning)
+            } else {
+                (p.success, s.status_live, p.text_muted)
+            };
+            draw_status_dot(ui, dot_col);
+            ui.label(RichText::new(status_txt).color(status_col).size(11.5));
 
-            // Right-side command bar (clean vector icons, theme & language switchers — strict 26px Y-axis alignment)
+            // Right: compact native command controls
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.spacing_mut().interact_size.y = 26.0;
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.spacing_mut().interact_size.y = 24.0;
 
                 if self.tray.is_some()
                     && ui
                         .add(
                             egui::Button::new(
-                                RichText::new(s.btn_to_tray).color(p.text_secondary).size(12.0),
+                                RichText::new(s.btn_to_tray).color(p.text_secondary).size(11.5),
                             )
-                            .min_size(Vec2::new(0.0, 26.0)),
+                            .frame(false)
+                            .min_size(Vec2::new(0.0, 24.0)),
                         )
                         .clicked()
                 {
                     self.control.hide_main_window();
                 }
 
-                // Pause / Resume with vector icon
+                // Pause / Resume
                 if draw_icon_pill_button(
                     ui,
                     if paused { IconKind::Play } else { IconKind::Pause },
@@ -1992,7 +2005,7 @@ impl NetTrafiqApp {
                     self.control.toggle_paused();
                 }
 
-                // Floating Bar toggle with vector Pin icon
+                // Floating Bar toggle
                 if draw_icon_pill_button(
                     ui,
                     IconKind::Pin,
@@ -2002,7 +2015,7 @@ impl NetTrafiqApp {
                         s.btn_floating_off
                     },
                     floating_on,
-                    if floating_on { p.success } else { p.text_secondary },
+                    if floating_on { p.accent } else { p.text_secondary },
                     p,
                 )
                 .clicked()
@@ -2010,31 +2023,31 @@ impl NetTrafiqApp {
                     self.control.toggle_floating_visible();
                 }
 
-                // Unit toggle
+                // Unit toggle (ghost)
                 if ui
                     .add(
                         egui::Button::new(
-                            RichText::new(format!("{} {}", s.unit_prefix, unit.label()))
+                            RichText::new(unit.label())
                                 .monospace()
-                                .color(p.text_secondary)
-                                .size(11.5),
+                                .color(p.text_muted)
+                                .size(11.0),
                         )
-                        .min_size(Vec2::new(0.0, 26.0)),
+                        .frame(false)
+                        .min_size(Vec2::new(0.0, 24.0)),
                     )
                     .clicked()
                 {
                     self.control.toggle_unit();
                 }
 
-                // Language selector (compact ComboBox)
+                // Language selector
                 let mut picked_lang = cur_lang;
                 egui::ComboBox::from_id_salt("topbar_lang_picker")
-                    .width(74.0)
+                    .width(68.0)
                     .selected_text(
                         RichText::new(cur_lang.short_code())
-                            .color(p.text_primary)
-                            .size(12.0)
-                            .strong(),
+                            .color(p.text_secondary)
+                            .size(11.5),
                     )
                     .show_ui(ui, |ui| {
                         for lang in Language::ALL {
@@ -2045,112 +2058,19 @@ impl NetTrafiqApp {
                     self.set_language(picked_lang);
                 }
 
-                // Light / Dark theme toggle button with crisp Sun / Moon vector icon
-                let (theme_icon, theme_lbl, theme_col) = if cur_theme.is_dark() {
-                    (IconKind::Sun, s.btn_theme_light, p.warning)
+                // Theme toggle
+                let (theme_icon, theme_lbl) = if cur_theme.is_dark() {
+                    (IconKind::Sun, s.btn_theme_light)
                 } else {
-                    (IconKind::Moon, s.btn_theme_dark, p.accent)
+                    (IconKind::Moon, s.btn_theme_dark)
                 };
-                if draw_icon_pill_button(ui, theme_icon, theme_lbl, false, theme_col, p).clicked() {
+                if draw_icon_pill_button(ui, theme_icon, theme_lbl, false, p.text_secondary, p)
+                    .clicked()
+                {
                     self.set_theme(ctx, cur_theme.toggle());
                 }
-
-                // Live / Paused status pill
-                let (dot_col, status_txt) = if paused {
-                    (p.warning, s.status_paused)
-                } else {
-                    (p.success, s.status_live)
-                };
-                pill_badge_for(ui, status_txt, dot_col, p.mode);
             });
         });
-
-        // Row 2: Hostname / LAN IP / Public IP / OS telemetry strip
-        if let Some(snap) = &self.cached_frame.latest {
-            let pub_ip = self.public_ip.snapshot();
-            let checking = pub_ip.phase == PublicIpPhase::Checking;
-            ui.add_space(4.0);
-            // Fixed-height row + Center Y so labels, separators, and the 8pt refresh
-            // glyph share one baseline strip (refresh allocates matching slot height).
-            aligned_row(ui, 22.0, |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(
-                    RichText::new(s.top_hostname)
-                        .color(p.text_muted)
-                        .strong()
-                        .size(11.5),
-                );
-                ui.label(
-                    RichText::new(&snap.hostname)
-                        .strong()
-                        .color(p.text_primary)
-                        .size(11.5),
-                );
-                telemetry_vsep(ui, p);
-                ui.label(
-                    RichText::new(s.top_ip)
-                        .color(p.text_muted)
-                        .strong()
-                        .size(11.5),
-                );
-                ui.label(
-                    RichText::new(snap.primary_ip())
-                        .monospace()
-                        .color(p.rx)
-                        .size(11.5),
-                );
-                telemetry_vsep(ui, p);
-                ui.label(
-                    RichText::new(s.top_internet_ip)
-                        .color(p.text_muted)
-                        .strong()
-                        .size(11.5),
-                );
-                let ip_col = match pub_ip.phase {
-                    PublicIpPhase::Ready => p.rx,
-                    PublicIpPhase::Failed => p.warning,
-                    _ => p.text_muted,
-                };
-                let ip_resp = ui.label(
-                    RichText::new(&pub_ip.ip)
-                        .monospace()
-                        .color(ip_col)
-                        .size(11.5),
-                );
-                if !pub_ip.message.is_empty() {
-                    ip_resp.on_hover_text(&pub_ip.message);
-                } else {
-                    ip_resp.on_hover_text(s.top_internet_ip_hint);
-                }
-                let probe_hover = if checking {
-                    s.top_internet_ip_updating
-                } else {
-                    s.top_internet_ip_hint
-                };
-                if draw_spinning_refresh_button(ui, checking, p.accent, probe_hover).clicked() {
-                    self.public_ip.start();
-                }
-                if checking {
-                    ctx.request_repaint_after(Duration::from_millis(120));
-                }
-                telemetry_vsep(ui, p);
-                ui.label(
-                    RichText::new(s.top_os)
-                        .color(p.text_muted)
-                        .strong()
-                        .size(11.5),
-                );
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&snap.os_info)
-                            .color(p.text_secondary)
-                            .size(11.5),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(&snap.os_info);
-            });
-        }
     }
 
     fn draw_sidebar(&mut self, ui: &mut egui::Ui, p: ThemePalette, s: &Strings) {
@@ -2207,7 +2127,7 @@ impl NetTrafiqApp {
         };
 
         let conn_badge = if conn_count > 0 {
-            Some((conn_count.to_string(), p.rx))
+            Some((conn_count.to_string(), p.text_muted))
         } else {
             None
         };
@@ -2311,26 +2231,26 @@ impl NetTrafiqApp {
                 .security
                 .needs_update(self.geoip_settings.intel_update_interval_days);
 
-            let (db_icon, db_col, db_label) = if !geo_loaded || !intel_loaded {
-                (IconKind::Download, p.warning, s.map_install_geoip)
+            let (db_dot, db_text_col, db_label) = if !geo_loaded || !intel_loaded {
+                (p.warning, p.warning, s.map_install_geoip)
             } else if geo_update || intel_stale {
-                (IconKind::Refresh, p.warning, s.map_update_avail)
+                (p.warning, p.text_secondary, s.map_update_avail)
             } else {
-                (IconKind::Folder, p.success, s.sidebar_offline_ready)
+                (p.success, p.text_muted, s.sidebar_offline_ready)
             };
 
-            if draw_icon_pill_button(ui, db_icon, db_label, false, db_col, p).clicked() {
+            if draw_sidebar_status_row(ui, db_dot, db_label, db_text_col, p).clicked() {
                 self.open_offline_downloads_modal();
             }
 
-            ui.add_space(4.0);
+            ui.add_space(2.0);
             let is_admin = self.control.engine.enforce.is_admin();
-            let (adm_col, adm_txt) = if is_admin {
-                (p.success, s.sidebar_admin_active)
+            let (adm_dot, adm_text_col, adm_txt) = if is_admin {
+                (p.success, p.text_muted, s.sidebar_admin_active)
             } else {
-                (p.warning, s.sidebar_standard_user)
+                (p.warning, p.text_secondary, s.sidebar_standard_user)
             };
-            if draw_icon_pill_button(ui, IconKind::Key, adm_txt, false, adm_col, p).clicked() {
+            if draw_sidebar_status_row(ui, adm_dot, adm_txt, adm_text_col, p).clicked() {
                 self.active_tab = MainTab::Elevation;
             }
             ui.add_space(6.0);
@@ -2367,61 +2287,79 @@ impl NetTrafiqApp {
             .today_rx
             .saturating_add(self.cached_frame.today_tx);
 
-        ui.columns(4, |cols| {
-            draw_kpi_card(
-                &mut cols[0],
-                s.kpi_rx,
-                &format_rate(rx_rate, unit),
-                &format!(
-                    "{} {} · {:.0} pkt/s",
-                    s.kpi_peak,
-                    format_rate(self.cached_frame.peak_rx, unit),
-                    rx_pps
-                ),
-                p.rx,
-                p,
+        // Edge-to-edge full-bleed telemetry strip (zero floating card box, single bottom hairline)
+        let strip_resp = egui::Frame::new()
+            .fill(p.bg_panel)
+            .inner_margin(egui::Margin::symmetric(14, 9))
+            .show(ui, |ui| {
+                ui.columns(4, |cols| {
+                    draw_telemetry_cell(
+                        &mut cols[0],
+                        s.kpi_rx,
+                        "↓",
+                        &format_rate(rx_rate, unit),
+                        &format!("{} {}", s.kpi_peak, format_rate(self.cached_frame.peak_rx, unit)),
+                        &format!("{:.0} pkt/s", rx_pps),
+                        p.rx,
+                        p,
+                    );
+                    draw_telemetry_cell(
+                        &mut cols[1],
+                        s.kpi_tx,
+                        "↑",
+                        &format_rate(tx_rate, unit),
+                        &format!("{} {}", s.kpi_peak, format_rate(self.cached_frame.peak_tx, unit)),
+                        &format!("{:.0} pkt/s", tx_pps),
+                        p.tx,
+                        p,
+                    );
+                    draw_telemetry_cell(
+                        &mut cols[2],
+                        s.kpi_conns,
+                        "",
+                        &format!("↙ {in_cnt}  /  ↗ {out_cnt}"),
+                        &format!("{} {total_conns}", s.kpi_total),
+                        &format!("ESTABLISHED {estab_cnt} / LISTEN {listen_cnt}"),
+                        p.text_primary,
+                        p,
+                    );
+                    draw_telemetry_cell(
+                        &mut cols[3],
+                        s.kpi_today_geo,
+                        "",
+                        &format_bytes(today_total),
+                        &format!(
+                            "↓ {}  ↑ {}",
+                            format_bytes(self.cached_frame.today_rx),
+                            format_bytes(self.cached_frame.today_tx),
+                        ),
+                        &format!(
+                            "{} {} / {} {}",
+                            countries.len(),
+                            s.kpi_countries,
+                            self.cached_geo.locations.len(),
+                            s.kpi_cities
+                        ),
+                        p.text_primary,
+                        p,
+                    );
+                });
+            });
+
+        // Continuous bottom hairline + subtle 1px vertical dividers between the 4 columns
+        let r = strip_resp.response.rect;
+        let painter = ui.painter();
+        painter.line_segment(
+            [Pos2::new(r.left(), r.bottom()), Pos2::new(r.right(), r.bottom())],
+            Stroke::new(1.0_f32, p.border_subtle),
+        );
+        for i in 1..4 {
+            let x = r.left() + r.width() * (i as f32 / 4.0);
+            painter.line_segment(
+                [Pos2::new(x, r.top() + 10.0), Pos2::new(x, r.bottom() - 10.0)],
+                Stroke::new(1.0_f32, p.border_subtle),
             );
-            draw_kpi_card(
-                &mut cols[1],
-                s.kpi_tx,
-                &format_rate(tx_rate, unit),
-                &format!(
-                    "{} {} · {:.0} pkt/s",
-                    s.kpi_peak,
-                    format_rate(self.cached_frame.peak_tx, unit),
-                    tx_pps
-                ),
-                p.tx,
-                p,
-            );
-            draw_kpi_card(
-                &mut cols[2],
-                s.kpi_conns,
-                &format!("↙ {in_cnt}  /  ↗ {out_cnt}"),
-                &format!(
-                    "ESTAB {estab_cnt} · LISTEN {listen_cnt} · {} {total_conns}",
-                    s.kpi_total
-                ),
-                p.success,
-                p,
-            );
-            draw_kpi_card(
-                &mut cols[3],
-                s.kpi_today_geo,
-                &format_bytes(today_total),
-                &format!(
-                    "↓{} ↑{} · {} {} {} {}",
-                    format_bytes(self.cached_frame.today_rx),
-                    format_bytes(self.cached_frame.today_tx),
-                    countries.len(),
-                    s.kpi_countries,
-                    self.cached_geo.locations.len(),
-                    s.kpi_cities
-                ),
-                p.teal,
-                p,
-            );
-        });
+        }
     }
 
     fn draw_overview_tab(&mut self, ui: &mut egui::Ui, p: ThemePalette, s: &Strings) {
@@ -2437,38 +2375,56 @@ impl NetTrafiqApp {
             self.last_top_apps_refresh = Some(Instant::now());
         }
 
-        // Plain-language "Today at a glance" clickable summary strip
-        let (crit_hits, high_hits, first_out_hits) = self.security_view.today_summary_counts();
-        let (status_color, status_text) = if crit_hits > 0 || high_hits > 0 {
-            (p.danger, s.ov_today_status_alert)
+        // Reconcile live risk counts with sidebar badge so numbers never contradict
+        let (live_c2, live_high) = match &self.cached_frame.latest {
+            Some(snap) => {
+                let mut c2 = 0u32;
+                let mut hi = 0u32;
+                for c in &snap.connections {
+                    match self.control.engine.security.assess_connection(c).level {
+                        RiskLevel::Critical => c2 += 1,
+                        RiskLevel::High => hi += 1,
+                        _ => {}
+                    }
+                }
+                (c2, hi)
+            }
+            None => (0, 0),
+        };
+        let (_, _, first_out_hits) = self.security_view.today_summary_counts();
+        let (status_dot, status_text, status_text_col) = if live_c2 > 0 || live_high > 0 {
+            (p.danger, s.ov_today_status_alert, p.danger)
         } else if first_out_hits > 0 {
-            (p.warning, s.ov_today_status_notice)
+            (p.warning, s.ov_today_status_notice, p.warning)
         } else {
-            (p.success, s.ov_today_status_ok)
+            (p.success, s.ov_today_status_ok, p.text_secondary)
         };
         let top_app_first = self.cached_top_apps_today.first().cloned();
 
-        egui::Frame::new()
-            .fill(p.bg_card)
-            .stroke(Stroke::new(1.0_f32, p.border_subtle))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(egui::Margin::symmetric(10, 6))
+        let status_strip_resp = egui::Frame::new()
+            .fill(p.bg_canvas)
+            .inner_margin(egui::Margin::symmetric(14, 5))
             .show(ui, |ui| {
-                aligned_row(ui, 22.0, |ui| {
-                    pill_badge_for(ui, status_text, status_color, p.mode);
-                    ui.separator();
+                aligned_row(ui, 20.0, |ui| {
+                    draw_status_dot(ui, status_dot);
+                    ui.label(
+                        RichText::new(status_text)
+                            .color(status_text_col)
+                            .size(11.5),
+                    );
+                    telemetry_vsep(ui, p);
 
                     // First outbound count (click -> Security)
                     let first_col = if first_out_hits > 0 {
                         p.warning
                     } else {
-                        p.text_secondary
+                        p.text_muted
                     };
                     if ui
                         .add(
                             egui::Label::new(
                                 RichText::new(format!(
-                                    "{}: {first_out_hits}",
+                                    "{} {first_out_hits}",
                                     s.ov_summary_first_out
                                 ))
                                 .color(first_col)
@@ -2484,21 +2440,21 @@ impl NetTrafiqApp {
                         self.active_tab = MainTab::Security;
                     }
 
-                    ui.separator();
+                    telemetry_vsep(ui, p);
 
-                    // Threats & High-risk count (click -> Security)
-                    let threat_col = if crit_hits > 0 {
+                    // Live Threats & High-risk count (matches sidebar badge 1:1)
+                    let threat_col = if live_c2 > 0 {
                         p.danger
-                    } else if high_hits > 0 {
+                    } else if live_high > 0 {
                         p.warning
                     } else {
-                        p.text_secondary
+                        p.text_muted
                     };
                     if ui
                         .add(
                             egui::Label::new(
                                 RichText::new(format!(
-                                    "{}: {crit_hits} · {}: {high_hits}",
+                                    "{} {live_c2}   {} {live_high}",
                                     s.ov_summary_threats, s.ov_summary_high
                                 ))
                                 .color(threat_col)
@@ -2514,7 +2470,7 @@ impl NetTrafiqApp {
                         self.active_tab = MainTab::Security;
                     }
 
-                    ui.separator();
+                    telemetry_vsep(ui, p);
 
                     // Top app today (click -> filter in Connections)
                     if let Some(ref top) = top_app_first {
@@ -2522,7 +2478,7 @@ impl NetTrafiqApp {
                             .add(
                                 egui::Label::new(
                                     RichText::new(format!(
-                                        "{}: {} ({})",
+                                        "{} {} ({})",
                                         s.ov_summary_top_app,
                                         top.process_name,
                                         format_bytes(top.total_bytes)
@@ -2542,7 +2498,7 @@ impl NetTrafiqApp {
                     } else {
                         ui.label(
                             RichText::new(format!(
-                                "{}: {}",
+                                "{} {}",
                                 s.ov_summary_top_app, s.ov_summary_no_app
                             ))
                             .color(p.text_muted)
@@ -2551,107 +2507,126 @@ impl NetTrafiqApp {
                     }
                 });
             });
-
-        ui.add_space(6.0);
+        let sr = status_strip_resp.response.rect;
+        ui.painter().line_segment(
+            [Pos2::new(sr.left(), sr.bottom()), Pos2::new(sr.right(), sr.bottom())],
+            Stroke::new(1.0_f32, p.border_subtle),
+        );
 
         let avail = ui.available_size();
-        let left_w = (avail.x * 0.61).max(400.0).min((avail.x - 290.0).max(320.0));
-        let right_w = (avail.x - left_w - 10.0).max(260.0);
+        let left_w = (avail.x * 0.62).max(400.0).min((avail.x - 280.0).max(320.0));
+        let right_w = (avail.x - left_w - 1.0).max(260.0);
         let content_h = avail.y.max(320.0);
 
-        ui.horizontal_top(|ui| {
-            // Left: 60fps Interactive Vector World Map
+        // Edge-to-edge 2-column split pane separated by a single continuous 1px vertical hairline
+        let split_resp = ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+
+            // Left pane: Interactive Vector World Map (zero floating card frame)
             ui.allocate_ui_with_layout(
                 Vec2::new(left_w, content_h),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
-                    card_frame_for(p).show(ui, |ui| {
-                        ui.set_min_size(Vec2::new(left_w - 26.0, content_h - 26.0));
-                        let selected = self.connections_view.geo_filter_key.as_deref();
-                        let (clicked_opt, open_geoip) =
-                            self.world_map
-                                .show(ui, &self.cached_geo, unit, selected, p, s);
-                        if open_geoip {
-                            self.open_offline_downloads_modal();
-                        }
-                        if let Some(clicked_key) = clicked_opt {
-                            if let Some(loc) = self
-                                .cached_geo
-                                .locations
-                                .iter()
-                                .find(|l| l.key == clicked_key)
-                            {
-                                self.connections_view
-                                    .set_geo_filter(loc.key.clone(), loc.label.clone());
-                                self.active_tab = MainTab::Connections;
+                    egui::Frame::new()
+                        .fill(p.bg_canvas)
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_min_size(Vec2::new(left_w - 24.0, content_h - 16.0));
+                            let selected = self.connections_view.geo_filter_key.as_deref();
+                            let (clicked_opt, open_geoip) =
+                                self.world_map
+                                    .show(ui, &self.cached_geo, unit, selected, p, s);
+                            if open_geoip {
+                                self.open_offline_downloads_modal();
                             }
-                        }
-                    });
+                            if let Some(clicked_key) = clicked_opt {
+                                if let Some(loc) = self
+                                    .cached_geo
+                                    .locations
+                                    .iter()
+                                    .find(|l| l.key == clicked_key)
+                                {
+                                    self.connections_view
+                                        .set_geo_filter(loc.key.clone(), loc.label.clone());
+                                    self.active_tab = MainTab::Connections;
+                                }
+                            }
+                        });
                 },
             );
 
-            ui.add_space(2.0);
-
-            // Right column: Live Waveform + Remote Countries/Cities list
+            // Right pane: Live Waveform (top) + Regions / Top Apps list (bottom)
             ui.allocate_ui_with_layout(
                 Vec2::new(right_w, content_h),
                 egui::Layout::top_down(egui::Align::LEFT),
                 |ui| {
-                    card_frame_for(p).show(ui, |ui| {
-                        aligned_row(ui, 24.0, |ui| {
-                            ui.label(
-                                RichText::new(s.wave_title)
-                                    .strong()
-                                    .color(p.text_primary)
-                                    .size(13.0),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    let (rx_now, tx_now) = self
-                                        .cached_frame
-                                        .latest
-                                        .as_ref()
-                                        .map(|snap| (snap.aggregate.rx_rate, snap.aggregate.tx_rate))
-                                        .unwrap_or((0.0, 0.0));
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "↑ {}",
-                                            format_rate_compact(tx_now, unit)
-                                        ))
-                                        .monospace()
-                                        .color(p.tx)
-                                        .size(11.5),
-                                    );
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "↓ {}",
-                                            format_rate_compact(rx_now, unit)
-                                        ))
-                                        .monospace()
-                                        .color(p.rx)
-                                        .size(11.5),
-                                    );
-                                },
+                    let wave_resp = egui::Frame::new()
+                        .fill(p.bg_canvas)
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            aligned_row(ui, 22.0, |ui| {
+                                ui.label(
+                                    RichText::new(s.wave_title)
+                                        .strong()
+                                        .color(p.text_primary)
+                                        .size(12.5),
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let (rx_now, tx_now) = self
+                                            .cached_frame
+                                            .latest
+                                            .as_ref()
+                                            .map(|snap| {
+                                                (snap.aggregate.rx_rate, snap.aggregate.tx_rate)
+                                            })
+                                            .unwrap_or((0.0, 0.0));
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "↑ {}",
+                                                format_rate_compact(tx_now, unit)
+                                            ))
+                                            .monospace()
+                                            .color(p.tx)
+                                            .size(11.0),
+                                        );
+                                        ui.add_space(6.0);
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "↓ {}",
+                                                format_rate_compact(rx_now, unit)
+                                            ))
+                                            .monospace()
+                                            .color(p.rx)
+                                            .size(11.0),
+                                        );
+                                    },
+                                );
+                            });
+                            ui.add_space(4.0);
+                            draw_waveform(
+                                ui,
+                                &self.cached_frame.rx_series,
+                                &self.cached_frame.tx_series,
+                                unit,
+                                138.0,
+                                p,
+                                s,
                             );
                         });
-                        ui.add_space(4.0);
-                        draw_waveform(
-                            ui,
-                            &self.cached_frame.rx_series,
-                            &self.cached_frame.tx_series,
-                            unit,
-                            148.0,
-                            p,
-                            s,
-                        );
-                    });
+                    let wr = wave_resp.response.rect;
+                    ui.painter().line_segment(
+                        [Pos2::new(wr.left(), wr.bottom()), Pos2::new(wr.right(), wr.bottom())],
+                        Stroke::new(1.0_f32, p.border_subtle),
+                    );
 
-                    ui.add_space(6.0);
-
-                    let rem_h = (ui.available_height()).max(140.0);
-                    card_frame_for(p).show(ui, |ui| {
-                        ui.set_min_height((rem_h - 26.0).max(110.0));
+                    let rem_h = ui.available_height().max(140.0);
+                    egui::Frame::new()
+                        .fill(p.bg_canvas)
+                        .inner_margin(egui::Margin::symmetric(12, 8))
+                        .show(ui, |ui| {
+                            ui.set_min_height((rem_h - 16.0).max(110.0));
                         aligned_row(ui, 24.0, |ui| {
                             if ui
                                 .selectable_label(
@@ -2721,10 +2696,7 @@ impl NetTrafiqApp {
                                             self.cached_top_apps_today.iter().enumerate()
                                         {
                                             egui::Frame::new()
-                                                .fill(p.bg_card)
-                                                .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                                                .corner_radius(CornerRadius::same(7))
-                                                .inner_margin(egui::Margin::symmetric(9, 6))
+                                                .inner_margin(egui::Margin::symmetric(4, 5))
                                                 .show(ui, |ui| {
                                                     ui.horizontal(|ui| {
                                                         ui.label(
@@ -2829,7 +2801,7 @@ impl NetTrafiqApp {
                                                         );
                                                     }
                                                 });
-                                            ui.add_space(4.0);
+                                            ui.separator();
                                         }
                                     });
 
@@ -2896,89 +2868,91 @@ impl NetTrafiqApp {
                             let mut filter_target: Option<(String, String)> = None;
 
                             egui::ScrollArea::vertical()
-                                .max_height((rem_h - 62.0).max(80.0))
+                                .max_height((rem_h - 52.0).max(80.0))
                                 .show(ui, |ui| {
                                     for loc in &self.cached_geo.locations {
-                                        egui::Frame::new()
-                                            .fill(p.bg_card)
-                                            .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                                            .corner_radius(CornerRadius::same(7))
-                                            .inner_margin(egui::Margin::symmetric(9, 6))
-                                            .show(ui, |ui| {
-                                                ui.horizontal(|ui| {
-                                                    let title = if loc.city.is_empty() {
-                                                        loc.label.clone()
-                                                    } else {
-                                                        format!("{} · {}", loc.country, loc.city)
-                                                    };
-                                                    if ui
-                                                        .add(
-                                                            egui::Label::new(
-                                                                RichText::new(title)
-                                                                    .strong()
-                                                                    .color(p.text_primary)
-                                                                    .size(12.0),
-                                                            )
-                                                            .truncate()
-                                                            .sense(egui::Sense::click()),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        if let (Some(lon), Some(lat)) =
-                                                            (loc.lon, loc.lat)
-                                                        {
-                                                            focus_target = Some((lon, lat));
-                                                        }
-                                                    }
-                                                    ui.with_layout(
-                                                        egui::Layout::right_to_left(
-                                                            egui::Align::Center,
-                                                        ),
-                                                        |ui| {
-                                                            if ui
-                                                                .small_button(s.geo_details_btn)
-                                                                .clicked()
-                                                            {
-                                                                filter_target = Some((
-                                                                    loc.key.clone(),
-                                                                    loc.label.clone(),
-                                                                ));
-                                                            }
-                                                            ui.label(
-                                                                RichText::new(format!(
-                                                                    "{} {}",
-                                                                    loc.conn_count, s.geo_conns_unit
-                                                                ))
-                                                                .monospace()
-                                                                .color(p.rx)
-                                                                .size(11.0),
-                                                            );
-                                                        },
-                                                    );
-                                                });
-                                                ui.horizontal(|ui| {
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "↙{} ↗{} · {} IP",
-                                                            loc.in_count, loc.out_count, loc.ip_count
-                                                        ))
-                                                        .monospace()
-                                                        .color(p.text_muted)
-                                                        .size(10.5),
-                                                    );
-                                                    if !loc.isp.is_empty() {
-                                                        ui.add(
-                                                            egui::Label::new(
-                                                                RichText::new(&loc.isp)
-                                                                    .color(p.text_secondary)
-                                                                    .size(10.5),
-                                                            )
-                                                            .truncate(),
-                                                        );
-                                                    }
-                                                });
-                                            });
-                                        ui.add_space(4.0);
+                                        let title = if loc.city.is_empty() {
+                                            loc.label.clone()
+                                        } else {
+                                            format!("{}, {}", loc.country, loc.city)
+                                        };
+                                        let sub = if !loc.isp.is_empty() {
+                                            loc.isp.clone()
+                                        } else {
+                                            format!("{} IP", loc.ip_count)
+                                        };
+                                        let desired = Vec2::new(ui.available_width(), 40.0);
+                                        let (row_rect, row_resp) =
+                                            ui.allocate_exact_size(desired, egui::Sense::click());
+                                        let painter = ui.painter();
+                                        if row_resp.hovered() {
+                                            painter.rect_filled(
+                                                row_rect,
+                                                CornerRadius::same(4),
+                                                p.bg_hover,
+                                            );
+                                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        }
+                                        // Title (left top)
+                                        let count_str =
+                                            format!("{} {}", loc.conn_count, s.geo_conns_unit);
+                                        let count_galley = painter.layout_no_wrap(
+                                            count_str,
+                                            egui::FontId::monospace(11.0),
+                                            p.text_secondary,
+                                        );
+                                        let count_x = row_rect.right() - count_galley.size().x - 6.0;
+                                        painter.galley(
+                                            Pos2::new(count_x, row_rect.top() + 6.0),
+                                            count_galley,
+                                            p.text_secondary,
+                                        );
+                                        let max_title_w =
+                                            (count_x - row_rect.left() - 12.0).max(40.0);
+                                        let title_galley = painter.layout(
+                                            title,
+                                            egui::FontId::proportional(12.0),
+                                            p.text_primary,
+                                            max_title_w,
+                                        );
+                                        painter.galley(
+                                            Pos2::new(row_rect.left() + 6.0, row_rect.top() + 5.0),
+                                            title_galley,
+                                            p.text_primary,
+                                        );
+                                        // Subtitle: ISP or IP count (left bottom, muted)
+                                        let sub_galley = painter.layout(
+                                            sub,
+                                            egui::FontId::proportional(10.5),
+                                            p.text_muted,
+                                            (row_rect.width() - 12.0).max(40.0),
+                                        );
+                                        painter.galley(
+                                            Pos2::new(row_rect.left() + 6.0, row_rect.top() + 22.0),
+                                            sub_galley,
+                                            p.text_muted,
+                                        );
+                                        // Subtle bottom hairline
+                                        painter.line_segment(
+                                            [
+                                                Pos2::new(row_rect.left() + 4.0, row_rect.bottom()),
+                                                Pos2::new(row_rect.right() - 4.0, row_rect.bottom()),
+                                            ],
+                                            Stroke::new(1.0_f32, p.border_subtle),
+                                        );
+                                        let tip = format!(
+                                            "IN {} / OUT {} ({} IP)",
+                                            loc.in_count, loc.out_count, loc.ip_count
+                                        );
+                                        let row_resp = row_resp.on_hover_text(tip);
+                                        if row_resp.clicked() {
+                                            filter_target =
+                                                Some((loc.key.clone(), loc.label.clone()));
+                                        } else if row_resp.secondary_clicked() {
+                                            if let (Some(lon), Some(lat)) = (loc.lon, loc.lat) {
+                                                focus_target = Some((lon, lat));
+                                            }
+                                        }
                                     }
                                 });
 
@@ -2994,18 +2968,87 @@ impl NetTrafiqApp {
                 },
             );
         });
+        // Single continuous 1px vertical hairline dividing left map and right column
+        let sp = split_resp.response.rect;
+        let div_x = sp.left() + left_w;
+        ui.painter().line_segment(
+            [Pos2::new(div_x, sp.top()), Pos2::new(div_x, sp.bottom())],
+            Stroke::new(1.0_f32, p.border_subtle),
+        );
     }
 
-    fn draw_status_bar(&mut self, ui: &mut egui::Ui, p: ThemePalette, s: &Strings) {
+    fn draw_status_bar(
+        &mut self,
+        ctx: &egui::Context,
+        ui: &mut egui::Ui,
+        p: ThemePalette,
+        s: &Strings,
+    ) {
         if let Some((_, ts)) = &self.status_toast {
             if ts.elapsed().as_secs_f32() > 4.0 {
                 self.status_toast = None;
             }
         }
 
-        ui.horizontal(|ui| {
+        aligned_row(ui, 20.0, |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
             if let Some((ref msg, _)) = self.status_toast {
                 pill_badge_for(ui, msg, p.success, p.mode);
+                telemetry_vsep(ui, p);
+            }
+            if let Some(snap) = &self.cached_frame.latest {
+                let pub_ip = self.public_ip.snapshot();
+                let checking = pub_ip.phase == PublicIpPhase::Checking;
+                ui.label(
+                    RichText::new(&snap.hostname)
+                        .color(p.text_secondary)
+                        .size(11.0),
+                );
+                telemetry_vsep(ui, p);
+                ui.label(
+                    RichText::new(format!("LAN {}", snap.primary_ip()))
+                        .monospace()
+                        .color(p.text_muted)
+                        .size(11.0),
+                );
+                telemetry_vsep(ui, p);
+                let ip_col = match pub_ip.phase {
+                    PublicIpPhase::Ready => p.rx,
+                    PublicIpPhase::Failed => p.warning,
+                    _ => p.text_muted,
+                };
+                let ip_resp = ui.label(
+                    RichText::new(format!("IP {}", pub_ip.ip))
+                        .monospace()
+                        .color(ip_col)
+                        .size(11.0),
+                );
+                if !pub_ip.message.is_empty() {
+                    ip_resp.on_hover_text(&pub_ip.message);
+                } else {
+                    ip_resp.on_hover_text(s.top_internet_ip_hint);
+                }
+                let probe_hover = if checking {
+                    s.top_internet_ip_updating
+                } else {
+                    s.top_internet_ip_hint
+                };
+                if draw_spinning_refresh_button(ui, checking, p.text_muted, probe_hover).clicked() {
+                    self.public_ip.start();
+                }
+                if checking {
+                    ctx.request_repaint_after(Duration::from_millis(120));
+                }
+                telemetry_vsep(ui, p);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(&snap.os_info)
+                            .color(p.text_muted)
+                            .size(11.0),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(&snap.os_info);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
@@ -3019,11 +3062,11 @@ impl NetTrafiqApp {
                     .size(11.0),
                 );
                 if let Some(url) = self.control.engine.http_url() {
-                    ui.separator();
+                    telemetry_vsep(ui, p);
                     ui.label(
-                        RichText::new(format!("API: {url}/api/v1/health"))
+                        RichText::new(format!("API {url}"))
                             .monospace()
-                            .color(p.accent)
+                            .color(p.text_muted)
                             .size(11.0),
                     );
                 }
@@ -3108,7 +3151,7 @@ impl eframe::App for NetTrafiqApp {
                     egui::Frame::new()
                         .fill(p.bg_panel)
                         .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                        .inner_margin(egui::Margin::symmetric(14, 8)),
+                        .inner_margin(egui::Margin::symmetric(12, 4)),
                 )
                 .show(ctx, |ui| {
                     self.draw_top_bar(ctx, ui, p, s);
@@ -3117,12 +3160,12 @@ impl eframe::App for NetTrafiqApp {
             egui::TopBottomPanel::bottom("nettrafiq_statusbar")
                 .frame(
                     egui::Frame::new()
-                        .fill(p.bg_panel)
+                        .fill(p.bg_menubar)
                         .stroke(Stroke::new(1.0_f32, p.border_subtle))
-                        .inner_margin(egui::Margin::symmetric(14, 5)),
+                        .inner_margin(egui::Margin::symmetric(12, 3)),
                 )
                 .show(ctx, |ui| {
-                    self.draw_status_bar(ui, p, s);
+                    self.draw_status_bar(ctx, ui, p, s);
                 });
 
             // App Shell Left Navigation Sidebar
@@ -3143,17 +3186,23 @@ impl eframe::App for NetTrafiqApp {
                 .frame(
                     egui::Frame::new()
                         .fill(p.bg_canvas)
-                        .inner_margin(egui::Margin::same(12)),
+                        .inner_margin(egui::Margin::same(0)),
                 )
                 .show(ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     self.draw_kpi_ribbon(ui, p, s);
-                    ui.add_space(10.0);
                     self.draw_risk_notify_banner(ui, p, s);
-                    ui.add_space(6.0);
 
-                    match self.active_tab {
-                        MainTab::Overview => self.draw_overview_tab(ui, p, s),
-                        MainTab::Connections => {
+                    if self.active_tab == MainTab::Overview {
+                        self.draw_overview_tab(ui, p, s);
+                    } else {
+                        egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(12, 10))
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 6.0;
+                                match self.active_tab {
+                                    MainTab::Overview => {}
+                                    MainTab::Connections => {
                             let empty = Vec::new();
                             let conns = self
                                 .cached_frame
@@ -3248,6 +3297,8 @@ impl eframe::App for NetTrafiqApp {
                                 self.control.quit_for_elevated_relaunch();
                             }
                         }
+                                }
+                            });
                     }
                 });
 
@@ -3312,12 +3363,12 @@ fn draw_sidebar_nav_item(
 
     let painter = ui.painter();
     if bg != Color32::TRANSPARENT {
-        painter.rect_filled(rect, CornerRadius::same(7), bg);
+        painter.rect_filled(rect, CornerRadius::same(4), bg);
     }
     if active {
         let bar = Rect::from_min_max(
-            Pos2::new(rect.left() + 1.0, rect.top() + 6.0),
-            Pos2::new(rect.left() + 4.0, rect.bottom() - 6.0),
+            Pos2::new(rect.left() + 1.0, rect.top() + 7.0),
+            Pos2::new(rect.left() + 3.5, rect.bottom() - 7.0),
         );
         let accent_col = if urgent { p.danger } else { p.accent };
         painter.rect_filled(bar, CornerRadius::same(2), accent_col);
@@ -3350,32 +3401,38 @@ fn draw_sidebar_nav_item(
 
     if let Some((b_text, b_col)) = badge {
         let b_font = egui::FontId::monospace(10.5);
+        let is_alert_badge = b_col != p.text_muted;
         let galley = painter.layout_no_wrap(b_text.to_string(), b_font, b_col);
-        let b_w = galley.size().x + 10.0;
-        let b_rect = Rect::from_center_size(
-            Pos2::new(rect.right() - b_w * 0.5 - 6.0, rect.center().y),
-            Vec2::new(b_w, 18.0),
-        );
-        let fill_alpha = if p.mode.is_dark() { 34 } else { 26 };
-        let border_alpha = if p.mode.is_dark() { 120 } else { 135 };
-        painter.rect(
-            b_rect,
-            CornerRadius::same(5),
-            Color32::from_rgba_unmultiplied(b_col.r(), b_col.g(), b_col.b(), fill_alpha),
-            Stroke::new(
-                1.0_f32,
-                Color32::from_rgba_unmultiplied(b_col.r(), b_col.g(), b_col.b(), border_alpha),
-            ),
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(
-            Pos2::new(
-                b_rect.center().x - galley.size().x * 0.5,
-                b_rect.center().y - galley.size().y * 0.5,
-            ),
-            galley,
-            b_col,
-        );
+        if is_alert_badge {
+            let b_w = galley.size().x + 10.0;
+            let b_rect = Rect::from_center_size(
+                Pos2::new(rect.right() - b_w * 0.5 - 6.0, rect.center().y),
+                Vec2::new(b_w, 17.0),
+            );
+            let fill_alpha = if p.mode.is_dark() { 26 } else { 20 };
+            painter.rect_filled(
+                b_rect,
+                CornerRadius::same(3),
+                Color32::from_rgba_unmultiplied(b_col.r(), b_col.g(), b_col.b(), fill_alpha),
+            );
+            painter.galley(
+                Pos2::new(
+                    b_rect.center().x - galley.size().x * 0.5,
+                    b_rect.center().y - galley.size().y * 0.5,
+                ),
+                galley,
+                b_col,
+            );
+        } else {
+            painter.galley(
+                Pos2::new(
+                    rect.right() - galley.size().x - 8.0,
+                    rect.center().y - galley.size().y * 0.5,
+                ),
+                galley,
+                b_col,
+            );
+        }
     }
 
     resp.clicked()
@@ -3483,29 +3540,18 @@ fn draw_icon_pill_button(
             accent.r(),
             accent.g(),
             accent.b(),
-            if p.mode.is_dark() { 34 } else { 24 },
+            if p.mode.is_dark() { 26 } else { 20 },
         )
     } else if hovered {
         p.bg_hover
     } else {
-        p.bg_surface
-    };
-    let border = if active {
-        accent
-    } else if hovered {
-        p.border_accent
-    } else {
-        p.border_subtle
+        Color32::TRANSPARENT
     };
 
     let painter = ui.painter();
-    painter.rect(
-        rect,
-        CornerRadius::same(7),
-        fill,
-        Stroke::new(1.0_f32, border),
-        egui::StrokeKind::Inside,
-    );
+    if fill != Color32::TRANSPARENT {
+        painter.rect_filled(rect, CornerRadius::same(4), fill);
+    }
 
     let icon_rect = Rect::from_center_size(
         Pos2::new(rect.left() + 14.0, rect.center().y),
@@ -3525,49 +3571,80 @@ fn draw_icon_pill_button(
     resp
 }
 
-/// KPI telemetry card with a 3px left semantic accent bar and tabular monospace metric value.
-fn draw_kpi_card(
+/// Quiet 6px status indicator dot for native toolbar / status strip.
+fn draw_status_dot(ui: &mut egui::Ui, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(8.0, 14.0), egui::Sense::hover());
+    ui.painter().circle_filled(rect.center(), 3.0, color);
+}
+
+/// Restrained native flat status row for the sidebar footer (replaces loud pill buttons).
+fn draw_sidebar_status_row(
+    ui: &mut egui::Ui,
+    dot_color: Color32,
+    label: &str,
+    text_color: Color32,
+    p: ThemePalette,
+) -> egui::Response {
+    let desired = Vec2::new(ui.available_width(), 24.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let hovered = resp.hovered();
+    let painter = ui.painter();
+    if hovered {
+        painter.rect_filled(rect, CornerRadius::same(4), p.bg_hover);
+    }
+    painter.circle_filled(Pos2::new(rect.left() + 10.0, rect.center().y), 3.0, dot_color);
+    let fg = if hovered { p.text_primary } else { text_color };
+    painter.text(
+        Pos2::new(rect.left() + 20.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(11.5),
+        fg,
+    );
+    resp
+}
+
+/// Clean single-column cell inside the edge-to-edge native Telemetry Strip.
+#[allow(clippy::too_many_arguments)]
+fn draw_telemetry_cell(
     ui: &mut egui::Ui,
     title: &str,
+    prefix: &str,
     value: &str,
     subtitle: &str,
-    accent: Color32,
+    tooltip: &str,
+    prefix_color: Color32,
     p: ThemePalette,
 ) {
-    let resp = egui::Frame::new()
-        .fill(p.bg_panel)
-        .stroke(Stroke::new(1.0_f32, p.border_subtle))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(egui::Margin {
-            left: 16,
-            right: 12,
-            top: 9,
-            bottom: 9,
-        })
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.label(RichText::new(title).color(p.text_muted).size(11.5).strong());
-            ui.add_space(2.0);
+    let resp = ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(RichText::new(title).color(p.text_muted).size(11.0));
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            if !prefix.is_empty() {
+                ui.label(
+                    RichText::new(prefix)
+                        .monospace()
+                        .color(prefix_color)
+                        .strong()
+                        .size(16.0),
+                );
+            }
             ui.label(
                 RichText::new(value)
                     .monospace()
-                    .color(accent)
+                    .color(p.text_primary)
                     .strong()
-                    .size(19.0),
-            );
-            ui.add_space(1.0);
-            ui.add(
-                egui::Label::new(RichText::new(subtitle).color(p.text_secondary).size(11.0))
-                    .truncate(),
+                    .size(16.5),
             );
         });
-
-    let rect = resp.response.rect;
-    let bar = Rect::from_min_max(
-        Pos2::new(rect.left() + 4.0, rect.top() + 8.0),
-        Pos2::new(rect.left() + 7.0, rect.bottom() - 8.0),
-    );
-    ui.painter().rect_filled(bar, CornerRadius::same(2), accent);
+        ui.add(
+            egui::Label::new(RichText::new(subtitle).color(p.text_muted).size(10.5)).truncate(),
+        );
+    });
+    if !tooltip.is_empty() {
+        resp.response.on_hover_text(tooltip);
+    }
 }
 
 /// Render a single transparent download entry with live local file status and Copy URL button.

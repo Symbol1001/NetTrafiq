@@ -18,10 +18,10 @@ pub fn draw_waveform(
     let (rect, response) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
 
-    painter.rect_filled(rect, CornerRadius::same(8), p.bg_chart);
+    painter.rect_filled(rect, CornerRadius::same(2), p.bg_chart);
     painter.rect_stroke(
         rect,
-        CornerRadius::same(8),
+        CornerRadius::same(2),
         Stroke::new(1.0_f32, p.border_subtle),
         StrokeKind::Inside,
     );
@@ -52,9 +52,9 @@ pub fn draw_waveform(
         * 1.15;
 
     let grid_col = if p.mode.is_dark() {
-        Color32::from_rgba_unmultiplied(148, 163, 184, 26)
+        Color32::from_rgba_unmultiplied(148, 163, 184, 15)
     } else {
-        Color32::from_rgba_unmultiplied(15, 23, 42, 24)
+        Color32::from_rgba_unmultiplied(15, 23, 42, 18)
     };
     let grid_stroke = Stroke::new(1.0_f32, grid_col);
     for i in 0..=3 {

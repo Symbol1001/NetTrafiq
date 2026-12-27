@@ -132,12 +132,12 @@ impl ElevationViewState {
                         let primary = egui::Button::new(
                             RichText::new(s.elev_relaunch_admin)
                                 .strong()
-                                .color(egui::Color32::BLACK)
-                                .size(13.0),
+                                .color(egui::Color32::WHITE)
+                                .size(12.5),
                         )
-                        .fill(egui::Color32::from_rgb(220, 50, 47))
-                        .corner_radius(CornerRadius::same(7))
-                        .min_size(egui::vec2(260.0, 34.0));
+                        .fill(p.accent)
+                        .corner_radius(CornerRadius::same(4))
+                        .min_size(egui::vec2(260.0, 32.0));
                         let primary = ui.add_enabled(!self.relaunch_started, primary);
                         if primary.clicked() && !self.relaunch_started {
                             self.relaunch_started = true;
