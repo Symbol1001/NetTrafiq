@@ -38,10 +38,18 @@ cd desktop-windows
 
 背景程式隨時在收發資料，使用者卻常只看到「有連網／沒連網」。NetTrafiq 把下列能力收進單一原生 Windows 應用：
 
-1. **可視化** — 即時 RX/TX 波形、世界連線地圖、可拖曳欄位表格、歷史統計  
-2. **控管與 C2 防線** — 個人防火牆、離線威脅情資、即時風險紀錄、監看模式（基線差異／單一應用）  
-3. **原生輕量** — 純 Rust + `egui`/`eframe`（**零 Python、零 WebView2**），深淺主題，繁中／簡中／英／日  
-4. **本機優先** — 預設 100% 離線；可選 GeoIP／威脅情資；API 僅綁定 `127.0.0.1`
+1. **可視化** — 即時 RX/TX 波形、世界連線地圖、今日狀態摘要與應用流量排行、本機離線 DNS 網域顯示、可拖曳欄位表格、歷史統計  
+2. **控管與 C2 防線** — 個人防火牆（Defender 連動）、離線威脅情資、即時風險紀錄、系統匣高風險通知、監看模式（基線差異／單一應用）、白話今日報告匯出  
+3. **原生輕量** — 純 Rust + `egui`/`eframe`（**零 Python、零 WebView2**），深淺主題，繁中／簡中／英／日，可選手動開啟開機啟動並縮至系統匣  
+4. **本機優先** — 預設 100% 離線（連 DNS 快取解析皆不發送封包）；可選 GeoIP／威脅情資；API 僅綁定 `127.0.0.1`
+
+---
+
+## 應用程式畫面
+
+<p align="center">
+  <img src="assets/screenshot-overview.png" alt="NetTrafiq v0.6.6 Windows 桌面版總覽畫面" width="100%">
+</p>
 
 ---
 
@@ -50,6 +58,7 @@ cd desktop-windows
 ```text
 .
 ├── assets/hero.jpg
+├── assets/screenshot-overview.png
 ├── desktop-windows/
 ├── docs/
 ├── LICENSE

@@ -38,10 +38,18 @@ License: **[MIT](LICENSE)** · Changelog: [`CHANGELOG.md`](CHANGELOG.md) · Deta
 
 Dozens of apps talk on the network in the background, yet users often only see “online / offline”—not **which process**, **which country or server**, or **how much bandwidth**. NetTrafiq brings that into one native Windows app:
 
-1. **Visibility** — Live RX/TX waveforms, world connection map, resizable tables, history stats  
-2. **Control & C2 Guard** — Personal firewall, offline threat intel, Live Risk log, Watch Mode (Baseline Diff / App Track)  
-3. **Native & lightweight** — Pure Rust + `egui`/`eframe` (**zero Python, zero WebView2**), dark/light themes, zh-TW / zh-CN / en / ja  
-4. **Local-first** — 100% offline by default; optional GeoIP / threat feeds; API only on `127.0.0.1`
+1. **Visibility** — Live RX/TX waveforms, world connection map, today's summary & top-apps ranking, offline local DNS domain names, resizable tables, history stats  
+2. **Control & C2 Guard** — Personal firewall (Defender sync), offline threat intel, Live Risk log, tray high-risk alerts, Watch Mode (Baseline Diff / App Track), plain-language daily report export  
+3. **Native & lightweight** — Pure Rust + `egui`/`eframe` (**zero Python, zero WebView2**), dark/light themes, zh-TW / zh-CN / en / ja, optional start-with-Windows (`--minimized`)  
+4. **Local-first** — 100% offline by default (even DNS cache lookup uses `DNS_QUERY_NO_WIRE_QUERY`); optional GeoIP / threat feeds; API only on `127.0.0.1`
+
+---
+
+## Screenshot
+
+<p align="center">
+  <img src="assets/screenshot-overview.png" alt="NetTrafiq v0.6.6 Windows Desktop Overview" width="100%">
+</p>
 
 ---
 
@@ -49,8 +57,9 @@ Dozens of apps talk on the network in the background, yet users often only see �
 
 ```text
 .
-├── assets/hero.jpg      # README banner
-├── desktop-windows/     # Native Windows GPU desktop app
+├── assets/hero.jpg                 # README banner
+├── assets/screenshot-overview.png  # Windows Desktop UI screenshot
+├── desktop-windows/                # Native Windows GPU desktop app
 ├── docs/                # Architecture + API / policy specs
 ├── LICENSE
 ├── CHANGELOG.md

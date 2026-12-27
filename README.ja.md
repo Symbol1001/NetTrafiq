@@ -38,10 +38,18 @@ cd desktop-windows
 
 バックグラウンドで多数のアプリが通信しているのに、「接続中／未接続」しか見えないことが多いです。NetTrafiq は次を一つの Windows ネイティブアプリにまとめます。
 
-1. **可視化** — ライブ RX/TX 波形、世界地図、列幅可変テーブル、履歴統計  
-2. **制御と C2 ガード** — 個人ファイアウォール、オフライン脅威インテル、ライブリクログ、監視モード  
-3. **ネイティブで軽量** — 純 Rust + `egui`/`eframe`（**Python なし・WebView2 なし**）、テーマ、繁／简／英／日  
+1. **可視化** — ライブ RX/TX 波形、世界地図、本日の要約とアプリ別通信量ランキング、オフライン DNS キャッシュからのドメイン表示、列幅可変テーブル、履歴統計  
+2. **制御と C2 ガード** — 個人ファイアウォール（Defender 連動）、オフライン脅威インテル、ライブリスクログ、トレイ高リスク通知、監視モード、わかりやすい日次レポート出力  
+3. **ネイティブで軽量** — 純 Rust + `egui`/`eframe`（**Python なし・WebView2 なし**）、テーマ、繁／简／英／日、任意で有効化できる Windows 自動起動（`--minimized`）  
 4. **ローカル優先** — 既定は 100% オフライン。API は `127.0.0.1` のみ
+
+---
+
+## スクリーンショット
+
+<p align="center">
+  <img src="assets/screenshot-overview.png" alt="NetTrafiq v0.6.6 Windows デスクトップ画面" width="100%">
+</p>
 
 ---
 
@@ -50,6 +58,7 @@ cd desktop-windows
 ```text
 .
 ├── assets/hero.jpg
+├── assets/screenshot-overview.png
 ├── desktop-windows/
 ├── docs/
 ├── LICENSE

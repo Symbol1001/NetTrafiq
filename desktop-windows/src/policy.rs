@@ -129,6 +129,25 @@ fn ip_matches_cidr(remote_ip: &str, rule_cidr: &str) -> bool {
     false
 }
 
+fn domain_matches(remote_domain: &str, rule_domain: &str) -> bool {
+    let target = rule_domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    if target.is_empty() || target == "*" {
+        return true;
+    }
+    let dom = remote_domain
+        .trim()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
+    if dom.is_empty() {
+        return false;
+    }
+    if let Some(suffix) = target.strip_prefix("*.") {
+        dom == suffix || dom.ends_with(&format!(".{suffix}"))
+    } else {
+        dom == target || dom.ends_with(&format!(".{target}"))
+    }
+}
+
 pub struct PolicyEngine {
     conn: Mutex<Connection>,
 }
@@ -221,11 +240,36 @@ impl PolicyEngine {
         r
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn remember_connection(
         &self,
         process_name: &str,
         app_path: &str,
         remote_ip: &str,
+        direction: &str,
+        action: &str,
+        ttl_sec: Option<i64>,
+        note: &str,
+    ) -> PolicyRule {
+        self.remember_connection_with_domain(
+            process_name,
+            app_path,
+            remote_ip,
+            "",
+            direction,
+            action,
+            ttl_sec,
+            note,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn remember_connection_with_domain(
+        &self,
+        process_name: &str,
+        app_path: &str,
+        remote_ip: &str,
+        remote_domain: &str,
         direction: &str,
         action: &str,
         ttl_sec: Option<i64>,
@@ -246,6 +290,10 @@ impl PolicyEngine {
         } else {
             remote_ip.trim().to_string()
         };
+        let clean_domain = remote_domain
+            .trim()
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
 
         // Update matching existing rule if same app + remote + direction
         let existing_id = self.list_rules().into_iter().find(|r| {
@@ -262,7 +310,7 @@ impl PolicyEngine {
             app_path: app_path.trim().to_string(),
             process_name: process_name.trim().to_string(),
             remote_cidr,
-            remote_domain: String::new(),
+            remote_domain: clean_domain,
             direction: dir.into(),
             action: action.to_string(),
             ttl_sec,
@@ -350,6 +398,17 @@ impl PolicyEngine {
         remote_ip: &str,
         direction: &str,
     ) -> PolicyDecision {
+        self.evaluate_with_domain(process_name, app_path, remote_ip, "", direction)
+    }
+
+    pub fn evaluate_with_domain(
+        &self,
+        process_name: &str,
+        app_path: &str,
+        remote_ip: &str,
+        remote_domain: &str,
+        direction: &str,
+    ) -> PolicyDecision {
         let dir = direction.trim().to_ascii_lowercase();
         let rules = self.list_rules();
         let mut best: Option<(i32, PolicyRule)> = None;
@@ -374,11 +433,17 @@ impl PolicyEngine {
                 }
                 score += 30;
             }
-            if !r.remote_cidr.is_empty() {
+            if !r.remote_cidr.is_empty() && r.remote_cidr.trim() != "*" {
                 if !ip_matches_cidr(remote_ip, &r.remote_cidr) {
                     continue;
                 }
                 score += 20;
+            }
+            if !r.remote_domain.trim().is_empty() && r.remote_domain.trim() != "*" {
+                if !domain_matches(remote_domain, &r.remote_domain) {
+                    continue;
+                }
+                score += 25;
             }
             if r.action == "deny" {
                 score += 5;
@@ -500,5 +565,44 @@ mod tests {
             "out",
         );
         assert_eq!(other_path.action, "ask");
+    }
+
+    #[test]
+    fn evaluates_remote_domain_exact_and_wildcard() {
+        let eng = PolicyEngine::open_in_memory().unwrap();
+        let _ = eng.remember_connection_with_domain(
+            "curl.exe",
+            "",
+            "*",
+            "*.github.com",
+            "out",
+            "deny",
+            None,
+            "block github",
+        );
+        let hit = eng.evaluate_with_domain(
+            "curl.exe",
+            "",
+            "140.82.112.4",
+            "api.github.com",
+            "out",
+        );
+        assert_eq!(hit.action, "deny");
+        let root_hit = eng.evaluate_with_domain(
+            "curl.exe",
+            "",
+            "140.82.112.4",
+            "github.com",
+            "out",
+        );
+        assert_eq!(root_hit.action, "deny");
+        let miss = eng.evaluate_with_domain(
+            "curl.exe",
+            "",
+            "1.1.1.1",
+            "example.com",
+            "out",
+        );
+        assert_eq!(miss.action, "ask");
     }
 }

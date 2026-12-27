@@ -1,14 +1,16 @@
 //! Embedded telemetry engine + direct in-memory UI snapshot + optional local HTTP API (127.0.0.1 only).
 
 use crate::collector::{NetworkSnapshot, WindowsCollector, ALL_INTERFACES};
+use crate::dns_cache::LocalDnsCache;
 use crate::enforce::{
     kill_tcp_connection, EnforceSnapshot, WindowsWfpEnforceService,
 };
 use crate::geoip::{normalize_ip, GeoDbStatus, GeoIpResolver, GeoLocation};
 use crate::geoip_download::{load_geoip_settings, save_geoip_settings};
 use crate::policy::{PolicyEngine, PolicyRule, PolicySummary};
+use crate::risk_notify::RiskNotifyHub;
 use crate::security::SecurityEngine;
-use crate::storage::{app_data_dir, HistoryBucket, TrafficStore};
+use crate::storage::{app_data_dir, AppTrafficSummary, HistoryBucket, TrafficStore};
 use chrono::Local;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -62,6 +64,7 @@ pub struct GeoSnapshot {
     pub pending_count: usize,
     pub locations: Vec<GeoLocationSummary>,
     pub ip_map: HashMap<String, GeoLocation>,
+    pub domain_map: HashMap<String, String>,
     pub db_status: GeoDbStatus,
 }
 
@@ -103,7 +106,9 @@ pub struct DesktopEngine {
     pub policy: PolicyEngine,
     pub enforce: WindowsWfpEnforceService,
     pub geoip: Arc<GeoIpResolver>,
+    pub dns_cache: Arc<LocalDnsCache>,
     pub security: Arc<SecurityEngine>,
+    pub risk_notify: Arc<RiskNotifyHub>,
     pub stopping: AtomicBool,
 }
 
@@ -113,7 +118,9 @@ impl DesktopEngine {
         let policy = PolicyEngine::open(None).map_err(|e| format!("policy db: {e}"))?;
         let enforce = WindowsWfpEnforceService::from_env();
         let geoip = GeoIpResolver::start(None);
+        let dns_cache = Arc::new(LocalDnsCache::new());
         let security = SecurityEngine::start();
+        let risk_notify = Arc::new(RiskNotifyHub::new());
         // Windows default: always linked to Defender.
         // If NetTrafiq_* count ≠ policy Deny count, Defender wins (import into policy).
         if enforce.is_enabled() {
@@ -153,7 +160,9 @@ impl DesktopEngine {
             policy,
             enforce,
             geoip,
+            dns_cache,
             security,
+            risk_notify,
             stopping: AtomicBool::new(false),
         });
 
@@ -177,8 +186,10 @@ impl DesktopEngine {
                     break;
                 }
                 ticks += 1;
+                bg_engine.dns_cache.refresh_if_due();
                 let snap = collector.sample(true);
                 bg_engine.ingest_snapshot(snap);
+                bg_engine.risk_notify.observe(&bg_engine);
                 if ticks % 5 == 0 {
                     bg_engine.store.flush();
                     let (rx_t, tx_t) = bg_engine.store.get_today_totals();
@@ -549,12 +560,17 @@ impl DesktopEngine {
             pending_count,
             locations,
             ip_map: geo_map,
+            domain_map: self.dns_cache.snapshot(),
             db_status: self.geoip.status(),
         }
     }
 
     pub fn get_history(&self, period: &str) -> Vec<HistoryBucket> {
         self.store.get_history(period)
+    }
+
+    pub fn get_top_apps(&self, today_only: bool, limit: usize) -> Vec<AppTrafficSummary> {
+        self.store.get_top_apps(today_only, limit)
     }
 
     pub fn policy_overview(&self) -> (PolicySummary, Vec<PolicyRule>, EnforceSnapshot) {
@@ -588,10 +604,12 @@ impl DesktopEngine {
         note: &str,
     ) -> Result<(PolicyRule, EnforceSnapshot), String> {
         self.require_admin_for_policy_edit()?;
-        let rule = self.policy.remember_connection(
+        let resolved_domain = self.dns_cache.lookup(remote_ip).unwrap_or_default();
+        let rule = self.policy.remember_connection_with_domain(
             process_name,
             app_path,
             remote_ip,
+            &resolved_domain,
             direction,
             action,
             ttl_sec,

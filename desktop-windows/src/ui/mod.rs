@@ -24,7 +24,7 @@ use crate::geoip_download::{
     load_geoip_settings, save_geoip_settings, DownloadPhase, GeoDownloadTask, GeoIpSettings,
 };
 use crate::security::{threat_intel_dir, IntelUpdatePhase, RiskLevel, TrustAllowlist};
-use crate::storage::app_data_dir;
+use crate::storage::{app_data_dir, AppTrafficSummary};
 use crate::tray::SystemTrayManager;
 use crate::public_ip::{PublicIpPhase, PublicIpTask};
 use crate::update_check::{
@@ -69,6 +69,12 @@ pub enum MainTab {
     Elevation,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OverviewRightPanel {
+    Regions,
+    TopApps,
+}
+
 pub struct NetTrafiqApp {
     control: Arc<SharedAppControl>,
     tray: Option<SystemTrayManager>,
@@ -76,6 +82,9 @@ pub struct NetTrafiqApp {
     cached_frame: LiveUiFrame,
     cached_geo: GeoSnapshot,
     last_sample_seq: u64,
+    overview_right_panel: OverviewRightPanel,
+    cached_top_apps_today: Vec<AppTrafficSummary>,
+    last_top_apps_refresh: Option<Instant>,
     world_map: WorldMapWidget,
     connections_view: ConnectionsViewState,
     security_view: SecurityViewState,
@@ -102,11 +111,17 @@ pub struct NetTrafiqApp {
     origin_city_input: String,
     origin_lat_input: String,
     origin_lon_input: String,
+    start_minimized_pending: bool,
+    autostart_enabled: bool,
     status_toast: Option<(String, Instant)>,
 }
 
 impl NetTrafiqApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, engine: Arc<DesktopEngine>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        engine: Arc<DesktopEngine>,
+        start_minimized: bool,
+    ) -> Self {
         let mut geoip_settings = load_geoip_settings();
         let initial_theme = if geoip_settings.follow_system_theme {
             let sys = ThemeMode::from_system();
@@ -158,7 +173,12 @@ impl NetTrafiqApp {
             && engine
                 .security
                 .needs_update(geoip_settings.intel_update_interval_days);
-        let prompt_offline = missing_geoip || missing_intel || geo_due || intel_due;
+        let prompt_offline = !start_minimized && (missing_geoip || missing_intel || geo_due || intel_due);
+        if start_minimized {
+            control.main_visible.store(false, Ordering::SeqCst);
+            engine.risk_notify.set_main_visible(false);
+        }
+        let autostart_enabled = crate::autostart::is_autostart_enabled();
 
         apply_security_settings(&engine, &geoip_settings);
 
@@ -169,6 +189,9 @@ impl NetTrafiqApp {
             cached_frame,
             cached_geo,
             last_sample_seq,
+            overview_right_panel: OverviewRightPanel::Regions,
+            cached_top_apps_today: Vec::new(),
+            last_top_apps_refresh: None,
             world_map,
             connections_view: ConnectionsViewState::default(),
             security_view: SecurityViewState::default(),
@@ -194,6 +217,8 @@ impl NetTrafiqApp {
             origin_city_input: origin_now.city,
             origin_lat_input: format!("{:.4}", origin_now.lat.unwrap_or(25.033)),
             origin_lon_input: format!("{:.4}", origin_now.lon.unwrap_or(121.5654)),
+            start_minimized_pending: start_minimized,
+            autostart_enabled,
             status_toast: None,
         }
     }
@@ -237,11 +262,17 @@ impl NetTrafiqApp {
         );
         let path = export_dir.join(filename);
         let mut out = String::from(
-            "\u{feff}Direction,Protocol,Status,Process,PID,Local,Remote,Location,ISP,Executable\r\n",
+            "\u{feff}Direction,Protocol,Status,Process,PID,Local,Remote,Domain,Location,ISP,Executable\r\n",
         );
         for c in &snap.connections {
             let rip = normalize_ip(&c.remote_addr);
             let geo_info = self.cached_geo.ip_map.get(&rip);
+            let domain = self
+                .cached_geo
+                .domain_map
+                .get(&rip)
+                .map(String::as_str)
+                .unwrap_or("");
             let loc = geo_info.map(|g| g.label.as_str()).unwrap_or("-");
             let isp = geo_info.map(|g| g.isp.as_str()).unwrap_or("-");
             let local_ep = format_endpoint(&c.local_addr, c.local_port);
@@ -255,6 +286,7 @@ impl NetTrafiqApp {
                 pid_s.as_str(),
                 local_ep.as_str(),
                 remote_ep.as_str(),
+                domain,
                 loc,
                 isp,
                 c.app_path.as_str(),
@@ -569,6 +601,23 @@ impl NetTrafiqApp {
                 if ui.button(s.menu_flush_sqlite).clicked() {
                     self.control.engine.store.flush();
                     self.set_toast("traffic.db flushed");
+                    ui.close_menu();
+                }
+                let mut auto_on = self.autostart_enabled;
+                if ui.checkbox(&mut auto_on, s.menu_autostart_tray).changed() {
+                    match crate::autostart::set_autostart_enabled(auto_on) {
+                        Ok(()) => {
+                            self.autostart_enabled = auto_on;
+                            self.set_toast(if auto_on {
+                                s.autostart_enabled_toast
+                            } else {
+                                s.autostart_disabled_toast
+                            });
+                        }
+                        Err(err) => {
+                            self.set_toast(err);
+                        }
+                    }
                     ui.close_menu();
                 }
                 ui.separator();
@@ -1722,6 +1771,121 @@ impl NetTrafiqApp {
         }
     }
 
+    fn apply_notify_command(&mut self, s: &Strings) {
+        let Some(cmd) = self.control.engine.risk_notify.take_command() else {
+            return;
+        };
+        let Some(alert) = self.control.engine.risk_notify.pending() else {
+            self.set_toast(s.notify_need_alert);
+            return;
+        };
+        match cmd {
+            crate::risk_notify::NotifyUiCommand::Track => {
+                match self.security_view.start_track_app(
+                    &alert.app_path,
+                    &alert.process_name,
+                    self.last_sample_seq,
+                ) {
+                    Ok(()) => {
+                        if let Some(snap) = &self.cached_frame.latest {
+                            self.security_view.ingest_live(
+                                self.last_sample_seq,
+                                &snap.connections,
+                                &self.cached_geo,
+                                &self.control.engine,
+                            );
+                        }
+                        self.security_view.toast(
+                            format!("{}: {}", s.sec_watch_track_started, alert.process_name),
+                            false,
+                        );
+                        self.active_tab = MainTab::Security;
+                        self.control.engine.risk_notify.clear_pending();
+                    }
+                    Err(e) => self.set_toast(e),
+                }
+            }
+            crate::risk_notify::NotifyUiCommand::Block => {
+                let dir = if alert.direction.eq_ignore_ascii_case("IN") {
+                    "in"
+                } else {
+                    "out"
+                };
+                match self.control.engine.remember_rule(
+                    &alert.process_name,
+                    &alert.app_path,
+                    &alert.remote_ip,
+                    dir,
+                    "deny",
+                    None,
+                    "tray-risk-notify",
+                ) {
+                    Ok(_) => {
+                        self.set_toast(format!(
+                            "{} {} → {}",
+                            s.notify_block, alert.process_name, alert.remote_ip
+                        ));
+                        self.active_tab = MainTab::Security;
+                        self.control.engine.risk_notify.clear_pending();
+                    }
+                    Err(e) => {
+                        self.set_toast(e);
+                        self.active_tab = MainTab::Elevation;
+                    }
+                }
+            }
+        }
+    }
+
+    fn draw_risk_notify_banner(&mut self, ui: &mut egui::Ui, p: ThemePalette, s: &Strings) {
+        let Some(alert) = self.control.engine.risk_notify.pending() else {
+            return;
+        };
+        let title = match alert.kind {
+            crate::risk_notify::RiskAlertKind::Critical => s.notify_title_critical,
+            crate::risk_notify::RiskAlertKind::FirstOutbound => s.notify_title_first,
+        };
+        let is_admin = self.control.engine.enforce.is_admin();
+        card_frame_for(p).show(ui, |ui| {
+            aligned_row(ui, 28.0, |ui| {
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {}  {} → {}",
+                        s.notify_banner, title, alert.process_name, alert.remote_ip
+                    ))
+                    .strong()
+                    .color(if alert.kind == crate::risk_notify::RiskAlertKind::Critical {
+                        p.danger
+                    } else {
+                        p.warning
+                    })
+                    .size(12.5),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button(s.notify_dismiss).clicked() {
+                        self.control.engine.risk_notify.clear_pending();
+                    }
+                    let block = ui.add_enabled(is_admin, egui::Button::new(s.notify_block));
+                    if !is_admin {
+                        block.clone().on_hover_text(s.pol_need_admin_edit);
+                    }
+                    if block.clicked() {
+                        self.control
+                            .engine
+                            .risk_notify
+                            .queue_command(crate::risk_notify::NotifyUiCommand::Block);
+                    }
+                    if ui.button(s.notify_track).clicked() {
+                        self.control
+                            .engine
+                            .risk_notify
+                            .queue_command(crate::risk_notify::NotifyUiCommand::Track);
+                    }
+                });
+            });
+        });
+    }
+
     fn sync_engine_state(&mut self) {
         // Hourly opt-in reminder (opens modal only — never starts a silent download)
         if self.last_periodic_check.elapsed() >= Duration::from_secs(3600) {
@@ -2262,10 +2426,138 @@ impl NetTrafiqApp {
 
     fn draw_overview_tab(&mut self, ui: &mut egui::Ui, p: ThemePalette, s: &Strings) {
         let unit = self.control.rate_unit();
+
+        // Refresh today's top-apps cache every 5s while on Overview
+        let need_top_refresh = self
+            .last_top_apps_refresh
+            .map(|t| t.elapsed() >= Duration::from_secs(5))
+            .unwrap_or(true);
+        if need_top_refresh {
+            self.cached_top_apps_today = self.control.engine.get_top_apps(true, 10);
+            self.last_top_apps_refresh = Some(Instant::now());
+        }
+
+        // Plain-language "Today at a glance" clickable summary strip
+        let (crit_hits, high_hits, first_out_hits) = self.security_view.today_summary_counts();
+        let (status_color, status_text) = if crit_hits > 0 || high_hits > 0 {
+            (p.danger, s.ov_today_status_alert)
+        } else if first_out_hits > 0 {
+            (p.warning, s.ov_today_status_notice)
+        } else {
+            (p.success, s.ov_today_status_ok)
+        };
+        let top_app_first = self.cached_top_apps_today.first().cloned();
+
+        egui::Frame::new()
+            .fill(p.bg_card)
+            .stroke(Stroke::new(1.0_f32, p.border_subtle))
+            .corner_radius(CornerRadius::same(8))
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .show(ui, |ui| {
+                aligned_row(ui, 22.0, |ui| {
+                    pill_badge_for(ui, status_text, status_color, p.mode);
+                    ui.separator();
+
+                    // First outbound count (click -> Security)
+                    let first_col = if first_out_hits > 0 {
+                        p.warning
+                    } else {
+                        p.text_secondary
+                    };
+                    if ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "{}: {first_out_hits}",
+                                    s.ov_summary_first_out
+                                ))
+                                .color(first_col)
+                                .size(11.5),
+                            )
+                            .sense(egui::Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.security_view.sub_tab =
+                            crate::ui::security_view::SecuritySubTab::LiveRisk;
+                        self.active_tab = MainTab::Security;
+                    }
+
+                    ui.separator();
+
+                    // Threats & High-risk count (click -> Security)
+                    let threat_col = if crit_hits > 0 {
+                        p.danger
+                    } else if high_hits > 0 {
+                        p.warning
+                    } else {
+                        p.text_secondary
+                    };
+                    if ui
+                        .add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "{}: {crit_hits} · {}: {high_hits}",
+                                    s.ov_summary_threats, s.ov_summary_high
+                                ))
+                                .color(threat_col)
+                                .size(11.5),
+                            )
+                            .sense(egui::Sense::click()),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.security_view.sub_tab =
+                            crate::ui::security_view::SecuritySubTab::LiveRisk;
+                        self.active_tab = MainTab::Security;
+                    }
+
+                    ui.separator();
+
+                    // Top app today (click -> filter in Connections)
+                    if let Some(ref top) = top_app_first {
+                        if ui
+                            .add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "{}: {} ({})",
+                                        s.ov_summary_top_app,
+                                        top.process_name,
+                                        format_bytes(top.total_bytes)
+                                    ))
+                                    .color(p.accent)
+                                    .size(11.5),
+                                )
+                                .truncate()
+                                .sense(egui::Sense::click()),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            self.connections_view.search = top.process_name.clone();
+                            self.active_tab = MainTab::Connections;
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new(format!(
+                                "{}: {}",
+                                s.ov_summary_top_app, s.ov_summary_no_app
+                            ))
+                            .color(p.text_muted)
+                            .size(11.5),
+                        );
+                    }
+                });
+            });
+
+        ui.add_space(6.0);
+
         let avail = ui.available_size();
         let left_w = (avail.x * 0.61).max(400.0).min((avail.x - 290.0).max(320.0));
         let right_w = (avail.x - left_w - 10.0).max(260.0);
-        let content_h = avail.y.max(350.0);
+        let content_h = avail.y.max(320.0);
 
         ui.horizontal_top(|ui| {
             // Left: 60fps Interactive Vector World Map
@@ -2361,31 +2653,224 @@ impl NetTrafiqApp {
                     card_frame_for(p).show(ui, |ui| {
                         ui.set_min_height((rem_h - 26.0).max(110.0));
                         aligned_row(ui, 24.0, |ui| {
-                            ui.label(
-                                RichText::new(s.geo_list_title)
+                            if ui
+                                .selectable_label(
+                                    self.overview_right_panel == OverviewRightPanel::Regions,
+                                    RichText::new(format!(
+                                        "{} ({})",
+                                        s.ov_tab_regions,
+                                        self.cached_geo.locations.len()
+                                    ))
                                     .strong()
-                                    .color(p.text_primary)
-                                    .size(13.0),
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.label(
-                                        RichText::new(format!(
-                                            "{} {}",
-                                            self.cached_geo.locations.len(),
-                                            s.geo_regions_unit
-                                        ))
-                                        .monospace()
-                                        .color(p.accent)
-                                        .size(11.5),
-                                    );
-                                },
-                            );
+                                    .size(12.0),
+                                )
+                                .clicked()
+                            {
+                                self.overview_right_panel = OverviewRightPanel::Regions;
+                            }
+                            if ui
+                                .selectable_label(
+                                    self.overview_right_panel == OverviewRightPanel::TopApps,
+                                    RichText::new(format!(
+                                        "{} ({})",
+                                        s.ov_tab_top_apps,
+                                        self.cached_top_apps_today.len()
+                                    ))
+                                    .strong()
+                                    .size(12.0),
+                                )
+                                .clicked()
+                            {
+                                self.overview_right_panel = OverviewRightPanel::TopApps;
+                            }
                         });
                         ui.add_space(4.0);
 
-                        if self.cached_geo.locations.is_empty() {
+                        if self.overview_right_panel == OverviewRightPanel::TopApps {
+                            if self.cached_top_apps_today.is_empty() {
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(20.0);
+                                    ui.label(
+                                        RichText::new(s.ov_top_apps_empty)
+                                            .color(p.text_muted)
+                                            .size(11.5),
+                                    );
+                                    if !self.control.engine.enforce.is_admin() {
+                                        ui.add_space(8.0);
+                                        if ui.button(s.nav_elevation).clicked() {
+                                            self.active_tab = MainTab::Elevation;
+                                        }
+                                    }
+                                });
+                            } else {
+                                let max_bytes = self
+                                    .cached_top_apps_today
+                                    .iter()
+                                    .map(|a| a.total_bytes)
+                                    .max()
+                                    .unwrap_or(1)
+                                    .max(1);
+                                let mut filter_app: Option<String> = None;
+                                let mut track_app: Option<(String, String)> = None;
+
+                                egui::ScrollArea::vertical()
+                                    .id_salt("overview_top_apps_scroll")
+                                    .max_height((rem_h - 62.0).max(80.0))
+                                    .show(ui, |ui| {
+                                        for (idx, app) in
+                                            self.cached_top_apps_today.iter().enumerate()
+                                        {
+                                            egui::Frame::new()
+                                                .fill(p.bg_card)
+                                                .stroke(Stroke::new(1.0_f32, p.border_subtle))
+                                                .corner_radius(CornerRadius::same(7))
+                                                .inner_margin(egui::Margin::symmetric(9, 6))
+                                                .show(ui, |ui| {
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(
+                                                            RichText::new(format!("#{}", idx + 1))
+                                                                .monospace()
+                                                                .color(p.text_muted)
+                                                                .size(11.0),
+                                                        );
+                                                        ui.add(
+                                                            egui::Label::new(
+                                                                RichText::new(&app.process_name)
+                                                                    .strong()
+                                                                    .color(p.text_primary)
+                                                                    .size(12.0),
+                                                            )
+                                                            .truncate(),
+                                                        )
+                                                        .on_hover_text(&app.app_path);
+                                                        ui.with_layout(
+                                                            egui::Layout::right_to_left(
+                                                                egui::Align::Center,
+                                                            ),
+                                                            |ui| {
+                                                                if ui
+                                                                    .small_button(
+                                                                        s.ov_top_apps_track_btn,
+                                                                    )
+                                                                    .clicked()
+                                                                {
+                                                                    track_app = Some((
+                                                                        app.app_path.clone(),
+                                                                        app.process_name.clone(),
+                                                                    ));
+                                                                }
+                                                                if ui
+                                                                    .small_button(
+                                                                        s.ov_top_apps_filter_btn,
+                                                                    )
+                                                                    .clicked()
+                                                                {
+                                                                    filter_app = Some(
+                                                                        app.process_name.clone(),
+                                                                    );
+                                                                }
+                                                            },
+                                                        );
+                                                    });
+                                                    ui.horizontal(|ui| {
+                                                        ui.label(
+                                                            RichText::new(format!(
+                                                                "{}  (↓{} ↑{})",
+                                                                format_bytes(app.total_bytes),
+                                                                format_bytes(app.rx_bytes),
+                                                                format_bytes(app.tx_bytes)
+                                                            ))
+                                                            .monospace()
+                                                            .color(p.text_secondary)
+                                                            .size(10.5),
+                                                        );
+                                                    });
+                                                    let bar_w =
+                                                        (ui.available_width() - 2.0).max(40.0);
+                                                    let (rect, _) = ui.allocate_exact_size(
+                                                        Vec2::new(bar_w, 5.0),
+                                                        egui::Sense::hover(),
+                                                    );
+                                                    let painter = ui.painter_at(rect);
+                                                    painter.rect_filled(
+                                                        rect,
+                                                        CornerRadius::same(2),
+                                                        p.bg_surface,
+                                                    );
+                                                    let rx_w = (app.rx_bytes as f64
+                                                        / max_bytes as f64)
+                                                        as f32
+                                                        * rect.width();
+                                                    let tx_w = (app.tx_bytes as f64
+                                                        / max_bytes as f64)
+                                                        as f32
+                                                        * rect.width();
+                                                    if rx_w > 0.5 {
+                                                        painter.rect_filled(
+                                                            Rect::from_min_size(
+                                                                rect.min,
+                                                                Vec2::new(rx_w, rect.height()),
+                                                            ),
+                                                            CornerRadius::same(2),
+                                                            p.rx,
+                                                        );
+                                                    }
+                                                    if tx_w > 0.5 {
+                                                        painter.rect_filled(
+                                                            Rect::from_min_size(
+                                                                Pos2::new(
+                                                                    rect.left() + rx_w,
+                                                                    rect.top(),
+                                                                ),
+                                                                Vec2::new(tx_w, rect.height()),
+                                                            ),
+                                                            CornerRadius::same(2),
+                                                            p.tx,
+                                                        );
+                                                    }
+                                                });
+                                            ui.add_space(4.0);
+                                        }
+                                    });
+
+                                if let Some(name) = filter_app {
+                                    self.connections_view.search = name;
+                                    self.active_tab = MainTab::Connections;
+                                }
+                                if let Some((app_path, process_name)) = track_app {
+                                    let empty = Vec::new();
+                                    let conns = self
+                                        .cached_frame
+                                        .latest
+                                        .as_ref()
+                                        .map(|snap| &snap.connections)
+                                        .unwrap_or(&empty);
+                                    match self.security_view.start_track_app(
+                                        &app_path,
+                                        &process_name,
+                                        self.last_sample_seq,
+                                    ) {
+                                        Ok(()) => {
+                                            self.security_view.ingest_live(
+                                                self.last_sample_seq,
+                                                conns,
+                                                &self.cached_geo,
+                                                &self.control.engine,
+                                            );
+                                            self.security_view.toast(
+                                                format!(
+                                                    "{}: {process_name}",
+                                                    s.sec_watch_track_started
+                                                ),
+                                                false,
+                                            );
+                                            self.active_tab = MainTab::Security;
+                                        }
+                                        Err(e) => self.set_toast(e),
+                                    }
+                                }
+                            }
+                        } else if self.cached_geo.locations.is_empty() {
                             ui.vertical_centered(|ui| {
                                 ui.add_space(24.0);
                                 if self.cached_geo.db_status.city_loaded {
@@ -2550,11 +3035,17 @@ impl NetTrafiqApp {
 impl eframe::App for NetTrafiqApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Ensure main window Win32 HWND is cached on first frame
-        let _ = self.control.refresh_main_hwnd();
+        let hwnd = self.control.refresh_main_hwnd();
+        if self.start_minimized_pending && hwnd != 0 {
+            self.start_minimized_pending = false;
+            self.control.hide_main_window();
+            return;
+        }
 
         // Sync visibility if restored externally (e.g. second launch single-instance wake)
         if !self.control.is_main_visible() && self.control.is_win32_main_visible() {
             self.control.main_visible.store(true, Ordering::SeqCst);
+            self.control.engine.risk_notify.set_main_visible(true);
         }
 
         // Follow Windows system theme when enabled
@@ -2597,6 +3088,7 @@ impl eframe::App for NetTrafiqApp {
         register_floating_bar_viewport(ctx, Arc::clone(&self.control));
 
         if main_vis {
+            self.apply_notify_command(s);
             self.handle_shortcuts(ctx);
             let unit = self.control.rate_unit();
 
@@ -2656,6 +3148,8 @@ impl eframe::App for NetTrafiqApp {
                 .show(ctx, |ui| {
                     self.draw_kpi_ribbon(ui, p, s);
                     ui.add_space(10.0);
+                    self.draw_risk_notify_banner(ui, p, s);
+                    ui.add_space(6.0);
 
                     match self.active_tab {
                         MainTab::Overview => self.draw_overview_tab(ui, p, s),

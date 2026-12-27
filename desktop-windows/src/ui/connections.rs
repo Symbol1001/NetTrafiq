@@ -208,6 +208,25 @@ impl ConnectionsViewState {
                 self.search.clear();
             }
 
+            let any_filter_active = self.status_filter != "ALL"
+                || self.dir_filter != "ALL"
+                || self.public_only
+                || self.risky_only
+                || self.geo_filter_key.is_some()
+                || !self.search.is_empty();
+            if any_filter_active
+                && ui
+                    .button(RichText::new(s.conn_reset_filters).color(p.warning))
+                    .clicked()
+            {
+                self.status_filter = "ALL".into();
+                self.dir_filter = "ALL".into();
+                self.public_only = false;
+                self.risky_only = false;
+                self.clear_geo_filter();
+                self.search.clear();
+            }
+
             if let Some((ref msg, _)) = self.status_message {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     pill_badge_for(ui, msg, p.success, p.mode);
@@ -218,7 +237,7 @@ impl ConnectionsViewState {
         ui.add_space(4.0);
 
         let query = self.search.trim().to_ascii_lowercase();
-        let mut rows: Vec<(&ConnectionInfo, ConnectionRisk, String, String, String, String)> = source
+        let mut rows: Vec<(&ConnectionInfo, ConnectionRisk, String, String, String, String, String)> = source
             .iter()
             .filter_map(|c| {
                 if self.status_filter != "ALL" && c.status != self.status_filter {
@@ -229,6 +248,7 @@ impl ConnectionsViewState {
                 }
                 let rip = normalize_ip(&c.remote_addr);
                 let geo_info = geo.ip_map.get(&rip);
+                let domain = geo.domain_map.get(&rip).cloned().unwrap_or_default();
                 let scope = geo_info.map(|g| g.scope.as_str()).unwrap_or("unspecified");
                 if self.public_only && scope != "public" {
                     return None;
@@ -262,12 +282,13 @@ impl ConnectionsViewState {
 
                 if !query.is_empty() {
                     let hay = format!(
-                        "{} {} {} {} {} {} {} {} {}",
+                        "{} {} {} {} {} {} {} {} {} {}",
                         c.process_name,
                         c.app_path,
                         c.pid.map(|pid| pid.to_string()).unwrap_or_default(),
                         local_ep,
                         remote_ep,
+                        domain,
                         loc_label,
                         isp,
                         c.status,
@@ -278,7 +299,7 @@ impl ConnectionsViewState {
                         return None;
                     }
                 }
-                Some((c, risk, local_ep, remote_ep, loc_label, isp))
+                Some((c, risk, local_ep, remote_ep, domain, loc_label, isp))
             })
             .collect();
 
@@ -302,9 +323,13 @@ impl ConnectionsViewState {
                 ConnSortColumn::Proto => a.0.proto.cmp(&b.0.proto),
                 ConnSortColumn::Status => a.0.status.cmp(&b.0.status),
                 ConnSortColumn::Local => a.2.cmp(&b.2),
-                ConnSortColumn::Remote => a.3.cmp(&b.3),
-                ConnSortColumn::Location => a.4.cmp(&b.4),
-                ConnSortColumn::Isp => a.5.cmp(&b.5),
+                ConnSortColumn::Remote => {
+                    let ra = if a.4.is_empty() { a.3.as_str() } else { a.4.as_str() };
+                    let rb = if b.4.is_empty() { b.3.as_str() } else { b.4.as_str() };
+                    ra.cmp(rb).then_with(|| a.3.cmp(&b.3))
+                }
+                ConnSortColumn::Location => a.5.cmp(&b.5),
+                ConnSortColumn::Isp => a.6.cmp(&b.6),
                 ConnSortColumn::Flow => (a.0.rx_rate + a.0.tx_rate)
                     .partial_cmp(&(b.0.rx_rate + b.0.tx_rate))
                     .unwrap_or(std::cmp::Ordering::Equal)
@@ -396,7 +421,15 @@ impl ConnectionsViewState {
                 .body(|body| {
                     body.rows(26.0, row_count, |mut row| {
                         let idx = row.index();
-                        let (c, ref risk, ref local_ep, ref remote_ep, ref loc_label, ref isp) = rows[idx];
+                        let (
+                            c,
+                            ref risk,
+                            ref local_ep,
+                            ref remote_ep,
+                            ref domain,
+                            ref loc_label,
+                            ref isp,
+                        ) = rows[idx];
 
                         let dir_color = match c.direction.as_str() {
                             "IN" => p.success,
@@ -608,11 +641,26 @@ impl ConnectionsViewState {
                             attach_ctx(r, &mut pending_action);
                         });
                         row.col(|ui| {
+                            let remote_display = if !domain.is_empty() {
+                                format!("{domain} ({remote_ep})")
+                            } else {
+                                remote_ep.clone()
+                            };
                             let r = ui.add(
-                                egui::Label::new(RichText::new(remote_ep).monospace().color(p.rx).size(11.5))
-                                    .truncate()
-                                    .sense(egui::Sense::click()),
+                                egui::Label::new(
+                                    RichText::new(&remote_display)
+                                        .monospace()
+                                        .color(p.rx)
+                                        .size(11.5),
+                                )
+                                .truncate()
+                                .sense(egui::Sense::click()),
                             );
+                            let r = if !domain.is_empty() {
+                                r.on_hover_text(format!("{domain}\n{remote_ep}"))
+                            } else {
+                                r
+                            };
                             attach_ctx(r, &mut pending_action);
                         });
                         row.col(|ui| {

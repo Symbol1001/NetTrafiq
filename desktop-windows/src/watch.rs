@@ -1513,6 +1513,7 @@ mod tests {
             pending_count: 0,
             locations: Vec::new(),
             ip_map: HashMap::new(),
+            domain_map: HashMap::new(),
             db_status: resolver.status(),
         };
         let sec = SecurityEngine::start();
@@ -1561,6 +1562,7 @@ mod tests {
             pending_count: 0,
             locations: Vec::new(),
             ip_map: HashMap::new(),
+            domain_map: HashMap::new(),
             db_status: resolver.status(),
         };
         let sec = SecurityEngine::start();

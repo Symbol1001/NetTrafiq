@@ -11,6 +11,7 @@ pub struct PolicyViewState {
     pub new_process: String,
     pub new_app_path: String,
     pub new_cidr: String,
+    pub new_domain: String,
     pub new_direction: String,
     pub new_action: String,
     pub new_note: String,
@@ -23,6 +24,7 @@ impl Default for PolicyViewState {
             new_process: String::new(),
             new_app_path: String::new(),
             new_cidr: "*".into(),
+            new_domain: String::new(),
             new_direction: "out".into(),
             new_action: "allow".into(),
             new_note: String::new(),
@@ -224,9 +226,15 @@ impl PolicyViewState {
                             .vertical_align(egui::Align::Center),
                     );
                     ui.add_sized(
-                        [125.0, CTRL_H],
+                        [115.0, CTRL_H],
                         egui::TextEdit::singleline(&mut self.new_cidr)
                             .hint_text(s.pol_col_cidr)
+                            .vertical_align(egui::Align::Center),
+                    );
+                    ui.add_sized(
+                        [130.0, CTRL_H],
+                        egui::TextEdit::singleline(&mut self.new_domain)
+                            .hint_text(s.pol_domain_hint)
                             .vertical_align(egui::Align::Center),
                     );
                     egui::ComboBox::from_id_salt("policy_dir")
@@ -261,7 +269,7 @@ impl PolicyViewState {
                                 app_path: self.new_app_path.trim().into(),
                                 process_name: self.new_process.trim().into(),
                                 remote_cidr: self.new_cidr.trim().into(),
-                                remote_domain: String::new(),
+                                remote_domain: self.new_domain.trim().trim_end_matches('.').to_ascii_lowercase(),
                                 direction: self.new_direction.clone(),
                                 action: self.new_action.clone(),
                                 ttl_sec: None,
@@ -278,6 +286,7 @@ impl PolicyViewState {
                                 self.new_process.clear();
                                 self.new_app_path.clear();
                                 self.new_cidr = "*".into();
+                                self.new_domain.clear();
                                 self.new_note.clear();
                             }
                         }
@@ -378,14 +387,23 @@ impl PolicyViewState {
                                 .on_hover_text(txt);
                             });
                             row.col(|ui| {
-                                let txt = if r.remote_cidr.is_empty() { "*" } else { &r.remote_cidr };
+                                let cidr = if r.remote_cidr.is_empty() { "*" } else { &r.remote_cidr };
+                                let txt = if !r.remote_domain.is_empty() {
+                                    if cidr == "*" {
+                                        r.remote_domain.clone()
+                                    } else {
+                                        format!("{} ({})", r.remote_domain, cidr)
+                                    }
+                                } else {
+                                    cidr.to_string()
+                                };
                                 ui.add(
                                     egui::Label::new(
-                                        RichText::new(txt).monospace().color(p.text_secondary).size(11.0),
+                                        RichText::new(&txt).monospace().color(p.text_secondary).size(11.0),
                                     )
                                     .truncate(),
                                 )
-                                .on_hover_text(txt);
+                                .on_hover_text(&txt);
                             });
                             row.col(|ui| {
                                 ui.add(

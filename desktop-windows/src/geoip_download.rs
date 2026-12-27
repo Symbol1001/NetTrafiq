@@ -68,6 +68,9 @@ pub struct GeoIpSettings {
     /// Last release tag the user dismissed / was shown (avoid re-prompting the same tag).
     #[serde(default)]
     pub dismissed_update_tag: Option<String>,
+    /// Notify Critical / first-outbound while the main window is in the tray (default on).
+    #[serde(default = "default_true")]
+    pub risk_notify_tray: bool,
 }
 
 impl Default for GeoIpSettings {
@@ -86,6 +89,7 @@ impl Default for GeoIpSettings {
             check_app_updates: false,
             last_app_update_check_epoch: None,
             dismissed_update_tag: None,
+            risk_notify_tray: true,
         }
     }
 }

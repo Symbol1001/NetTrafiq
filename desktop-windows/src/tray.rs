@@ -21,12 +21,23 @@ impl SystemTrayManager {
         let show_item = MenuItem::with_id("show", "顯示 NetTrafiq 主視窗", true, None);
         let float_item = MenuItem::with_id("toggle_float", "顯示 / 隱藏 桌面懸浮網速條", true, None);
         let hide_item = MenuItem::with_id("hide", "隱藏主視窗至系統匣", true, None);
+        let track_item = MenuItem::with_id("notify_track", "追蹤最近通知", true, None);
+        let block_item = MenuItem::with_id("notify_block", "封鎖最近通知", true, None);
         let sep = PredefinedMenuItem::separator();
         let quit_item = MenuItem::with_id("quit", "結束 NetTrafiq", true, None);
 
         let menu = Menu::new();
-        menu.append_items(&[&show_item, &float_item, &hide_item, &sep, &quit_item])
-            .map_err(|e| format!("tray menu build: {e}"))?;
+        menu.append_items(&[
+            &show_item,
+            &float_item,
+            &hide_item,
+            &sep,
+            &track_item,
+            &block_item,
+            &sep,
+            &quit_item,
+        ])
+        .map_err(|e| format!("tray menu build: {e}"))?;
 
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
@@ -61,7 +72,7 @@ impl SystemTrayManager {
         });
 
         // Background thread: execute tray menu actions directly via Win32 (works even while hidden!)
-        let ctl_menu = control;
+        let ctl_menu = Arc::clone(&control);
         thread::spawn(move || {
             let rx = MenuEvent::receiver();
             while let Ok(ev) = rx.recv() {
@@ -69,6 +80,20 @@ impl SystemTrayManager {
                     "show" => ctl_menu.show_main_window(),
                     "hide" => ctl_menu.hide_main_window(),
                     "toggle_float" => ctl_menu.toggle_floating_visible(),
+                    "notify_track" => {
+                        ctl_menu
+                            .engine
+                            .risk_notify
+                            .queue_command(crate::risk_notify::NotifyUiCommand::Track);
+                        ctl_menu.show_main_window();
+                    }
+                    "notify_block" => {
+                        ctl_menu
+                            .engine
+                            .risk_notify
+                            .queue_command(crate::risk_notify::NotifyUiCommand::Block);
+                        ctl_menu.show_main_window();
+                    }
                     "quit" => {
                         ctl_menu.quit_app();
                         break;
@@ -77,6 +102,11 @@ impl SystemTrayManager {
                 }
             }
         });
+
+        control
+            .engine
+            .risk_notify
+            .set_tray_hwnd(tray.window_handle() as isize);
 
         Ok(Self {
             tray,

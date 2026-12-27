@@ -15,6 +15,15 @@ pub struct HistoryBucket {
     pub total_bytes: u64,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct AppTrafficSummary {
+    pub app_path: String,
+    pub process_name: String,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    pub total_bytes: u64,
+}
+
 pub fn app_data_dir() -> PathBuf {
     let base = if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
         if !xdg.trim().is_empty() {
@@ -282,6 +291,60 @@ impl TrafficStore {
         out
     }
 
+    /// Per-application traffic ranking from `app_hourly_traffic` (today or last 7 days).
+    /// Grouped case-insensitively by `app_path` for Windows path consistency.
+    pub fn get_top_apps(&self, today_only: bool, limit: usize) -> Vec<AppTrafficSummary> {
+        self.flush();
+        let now = Local::now();
+        let since = if today_only {
+            now.format("%Y-%m-%d 00:00").to_string()
+        } else {
+            (now - Duration::days(APP_HOURLY_RETENTION_DAYS))
+                .format("%Y-%m-%d 00:00")
+                .to_string()
+        };
+        let lim = (limit.max(1) as i64).min(200);
+        let conn = self.conn.lock().unwrap();
+        let mut out = Vec::new();
+        let sql = "SELECT MAX(app_path) AS ap,
+                          MAX(process_name) AS pn,
+                          COALESCE(SUM(rx_bytes), 0) AS rx,
+                          COALESCE(SUM(tx_bytes), 0) AS tx
+                   FROM app_hourly_traffic
+                   WHERE bucket >= ?1
+                   GROUP BY lower(app_path)
+                   HAVING (rx + tx) > 0
+                   ORDER BY (rx + tx) DESC
+                   LIMIT ?2";
+        if let Ok(mut stmt) = conn.prepare(sql) {
+            if let Ok(rows) = stmt.query_map(params![since, lim], |row| {
+                let app_path: String = row.get(0)?;
+                let mut process_name: String = row.get(1)?;
+                let rx = row.get::<_, i64>(2)?.max(0) as u64;
+                let tx = row.get::<_, i64>(3)?.max(0) as u64;
+                if process_name.trim().is_empty() {
+                    process_name = Path::new(&app_path)
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or(&app_path)
+                        .to_string();
+                }
+                Ok(AppTrafficSummary {
+                    app_path,
+                    process_name,
+                    rx_bytes: rx,
+                    tx_bytes: tx,
+                    total_bytes: rx.saturating_add(tx),
+                })
+            }) {
+                for r in rows.flatten() {
+                    out.push(r);
+                }
+            }
+        }
+        out
+    }
+
     #[allow(dead_code)]
     pub fn db_exists(path: &Path) -> bool {
         path.is_file()
@@ -302,5 +365,17 @@ mod tests {
         let hist = store.get_history("daily");
         assert_eq!(hist.len(), 1);
         assert_eq!(hist[0].total_bytes, 1536);
+
+        store.record_app_deltas(&[
+            (r"C:\Program Files\App\chrome.exe", "chrome.exe", 4000, 1000),
+            (r"c:\program files\app\chrome.exe", "chrome.exe", 500, 500),
+            (r"C:\Windows\System32\curl.exe", "curl.exe", 1200, 300),
+        ]);
+        let top = store.get_top_apps(true, 10);
+        assert_eq!(top.len(), 2);
+        assert_eq!(top[0].process_name, "chrome.exe");
+        assert_eq!(top[0].total_bytes, 6000);
+        assert_eq!(top[1].process_name, "curl.exe");
+        assert_eq!(top[1].total_bytes, 1500);
     }
 }

@@ -8,7 +8,7 @@ use crate::geoip_download::{load_geoip_settings, save_geoip_settings};
 use crate::integrity::short_hash;
 use crate::security::{IntelUpdatePhase, RiskLevel, SignatureStatus, TrustAllowlist};
 use crate::storage::app_data_dir;
-use crate::ui::format::{format_endpoint, format_uptime};
+use crate::ui::format::{format_bytes, format_endpoint, format_uptime};
 use crate::ui::i18n::Strings;
 use crate::ui::icons::{inline_icon, IconKind};
 use crate::ui::table_layout::{flex_table, ColSpec};
@@ -58,7 +58,6 @@ pub struct SecurityViewState {
     pub watch: WatchRuntime,
     pub sub_tab: SecuritySubTab,
     pub show_medium_risks: bool,
-    pub watch_show_timeline: bool,
     /// Which Watch Mode workbench the user is configuring (baseline vs single-app).
     pub watch_kind_ui: WatchKind,
     /// Selected live app for Watch Mode app-track: (app_path, process_name).
@@ -94,7 +93,6 @@ impl Default for SecurityViewState {
             watch: WatchRuntime::start(),
             sub_tab: SecuritySubTab::LiveRisk,
             show_medium_risks: true,
-            watch_show_timeline: true,
             watch_kind_ui: WatchKind::BaselineDiff,
             watch_pick_app: None,
             watch_include_private: true,
@@ -117,6 +115,15 @@ pub enum SecurityUiAction {
 impl SecurityViewState {
     pub fn toast(&mut self, msg: impl Into<String>, is_error: bool) {
         self.feedback = Some((msg.into(), is_error, Instant::now()));
+    }
+
+    /// Returns `(critical_hits, high_hits, first_outbound_apps)` for today's Overview summary.
+    pub fn today_summary_counts(&self) -> (u32, u32, u32) {
+        (
+            self.day_critical_hits,
+            self.day_high_hits,
+            self.day_new_proc_hits,
+        )
     }
 
     pub fn ingest_live(
@@ -325,7 +332,6 @@ impl SecurityViewState {
         self.watch_pick_app = Some((app_path.to_string(), process_name.to_string()));
         self.watch_kind_ui = WatchKind::AppTrack;
         self.sub_tab = SecuritySubTab::WatchMode;
-        self.watch_show_timeline = true;
         Ok(())
     }
 
@@ -518,6 +524,12 @@ impl SecurityViewState {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui.button(s.sec_export_report).clicked() {
                         match self.export_daily_report(engine, s) {
+                            Ok(path) => self.toast(format!("{}: {}", s.sec_export_ok, path.display()), false),
+                            Err(e) => self.toast(e, true),
+                        }
+                    }
+                    if ui.button(s.sec_export_plain_report).clicked() {
+                        match self.export_plain_daily_report(engine, geo, s) {
                             Ok(path) => self.toast(format!("{}: {}", s.sec_export_ok, path.display()), false),
                             Err(e) => self.toast(e, true),
                         }
@@ -1070,6 +1082,136 @@ impl SecurityViewState {
         Ok(path)
     }
 
+    fn export_plain_daily_report(
+        &self,
+        engine: &DesktopEngine,
+        geo: &GeoSnapshot,
+        s: &Strings,
+    ) -> Result<PathBuf, String> {
+        let dir = app_data_dir().join("reports");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let stamp = Local::now().format("%Y%m%d_%H%M%S");
+        let path = dir.join(format!("plain_security_report_{stamp}.md"));
+
+        let (today_rx, today_tx) = engine.store.get_today_totals();
+        let today_total = today_rx.saturating_add(today_tx);
+        let top_apps = engine.get_top_apps(true, 5);
+        let rules = engine.policy.list_rules();
+        let active_denies: Vec<_> = rules
+            .iter()
+            .filter(|r| r.enabled && !r.is_expired() && r.action == "deny")
+            .collect();
+
+        let verdict = if self.day_critical_hits > 0 || self.day_high_hits > 0 {
+            s.ov_today_status_alert
+        } else if self.day_new_proc_hits > 0 {
+            s.ov_today_status_notice
+        } else {
+            s.ov_today_status_ok
+        };
+
+        let mut md = String::new();
+        md.push_str(&format!("# {} ({})\n\n", s.plain_rep_title, self.day_key));
+
+        // 1. Today at a glance
+        md.push_str(&format!("## {}\n\n", s.plain_rep_sec_overview));
+        md.push_str(&format!("> **{}**\n\n", verdict));
+        md.push_str(&format!(
+            "- {}: **{}**（↓ {} / ↑ {}）\n",
+            s.plain_rep_traffic_line,
+            format_bytes(today_total),
+            format_bytes(today_rx),
+            format_bytes(today_tx)
+        ));
+        md.push_str(&format!(
+            "- {}: {} · {}: {} · {}: {}\n\n",
+            s.ov_summary_first_out,
+            self.day_new_proc_hits,
+            s.ov_summary_threats,
+            self.day_critical_hits,
+            s.ov_summary_high,
+            self.day_high_hits
+        ));
+
+        // 2. Top 5 apps today
+        md.push_str(&format!("## {}\n\n", s.plain_rep_sec_top_apps));
+        if top_apps.is_empty() {
+            md.push_str(&format!("- {}\n\n", s.ov_top_apps_empty));
+        } else {
+            for (idx, app) in top_apps.iter().enumerate() {
+                md.push_str(&format!(
+                    "{}. **{}** — {}（↓ {} / ↑ {}）\n",
+                    idx + 1,
+                    app.process_name,
+                    format_bytes(app.total_bytes),
+                    format_bytes(app.rx_bytes),
+                    format_bytes(app.tx_bytes)
+                ));
+            }
+            md.push('\n');
+        }
+
+        // 3. Notable or suspicious activity
+        md.push_str(&format!("## {}\n\n", s.plain_rep_sec_alerts));
+        let risk_rows = self.live_risk_rows_newest_first(RiskLevel::Medium);
+        if risk_rows.is_empty() {
+            md.push_str(&format!("- {}\n\n", s.plain_rep_no_alerts));
+        } else {
+            for e in risk_rows.iter().take(40) {
+                let (clock, _) = format_log_time(e.first_seen, e.last_seen);
+                let rip = normalize_ip(&e.remote_ip);
+                let domain = geo.domain_map.get(&rip).map(String::as_str).unwrap_or("");
+                let dest = if !domain.is_empty() {
+                    format!("{domain} ({})", format_endpoint(&e.remote_ip, e.remote_port))
+                } else {
+                    format_endpoint(&e.remote_ip, e.remote_port)
+                };
+                let geo_part = if e.geo_label.is_empty() || e.geo_label == "-" {
+                    String::new()
+                } else {
+                    format!(" [{}]", e.geo_label)
+                };
+                md.push_str(&format!(
+                    "- **{}** `{}` → `{}`{}：{}\n",
+                    clock,
+                    e.process_name,
+                    dest,
+                    geo_part,
+                    e.reasons.join("；")
+                ));
+            }
+            md.push('\n');
+        }
+
+        // 4. Currently active block rules
+        md.push_str(&format!("## {}\n\n", s.plain_rep_sec_blocked));
+        if active_denies.is_empty() {
+            md.push_str(&format!("- {}\n", s.plain_rep_no_blocked));
+        } else {
+            for r in active_denies {
+                let target = if !r.remote_domain.is_empty() {
+                    format!("{} ({})", r.remote_domain, r.remote_cidr)
+                } else if r.remote_cidr.is_empty() || r.remote_cidr == "*" {
+                    "* (all outbound)".to_string()
+                } else {
+                    r.remote_cidr.clone()
+                };
+                let proc_lbl = if r.process_name.is_empty() {
+                    "*"
+                } else {
+                    &r.process_name
+                };
+                md.push_str(&format!(
+                    "- **{}** → `{}` ({})\n",
+                    proc_lbl, target, r.direction
+                ));
+            }
+        }
+
+        fs::write(&path, md).map_err(|e| e.to_string())?;
+        Ok(path)
+    }
+
     fn draw_live_risk(
         &mut self,
         ui: &mut egui::Ui,
@@ -1153,6 +1295,16 @@ impl SecurityViewState {
                 settings.detection = cfg.clone();
                 save_geoip_settings(&settings);
                 engine.security.set_detection_config(cfg);
+            }
+            let mut notify_on = load_geoip_settings().risk_notify_tray;
+            if ui
+                .checkbox(&mut notify_on, s.sec_risk_notify)
+                .on_hover_text(s.sec_risk_notify_hint)
+                .changed()
+            {
+                let mut settings = load_geoip_settings();
+                settings.risk_notify_tray = notify_on;
+                save_geoip_settings(&settings);
             }
         });
         ui.add_space(4.0);
@@ -1557,11 +1709,9 @@ impl SecurityViewState {
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.checkbox(&mut self.watch_show_timeline, s.sec_watch_show_timeline);
                     ui.checkbox(&mut self.watch_include_private, s.sec_watch_include_private);
 
-                    if self.watch.endpoint_count() > 0 || !self.watch.timeline_newest_first().is_empty()
-                    {
+                    if self.watch.endpoint_count() > 0 {
                         if ui.button(s.sec_audit_export).clicked() {
                             match self.watch.export_endpoints_csv() {
                                 Ok(path) => {
@@ -1569,19 +1719,6 @@ impl SecurityViewState {
                                         .arg(format!("/select,{}", path.display()))
                                         .spawn();
                                     self.toast("CSV exported", false);
-                                }
-                                Err(e) => self.toast(e, true),
-                            }
-                        }
-                        if self.watch.session.as_ref().map(|s| s.kind) == Some(WatchKind::AppTrack)
-                            && ui.button(s.sec_watch_export_timeline).clicked()
-                        {
-                            match self.watch.export_timeline_csv() {
-                                Ok(path) => {
-                                    let _ = Command::new("explorer.exe")
-                                        .arg(format!("/select,{}", path.display()))
-                                        .spawn();
-                                    self.toast("Timeline CSV exported", false);
                                 }
                                 Err(e) => self.toast(e, true),
                             }
@@ -1713,12 +1850,7 @@ impl SecurityViewState {
             ui.add_space(4.0);
 
             let avail = ui.available_height().max(200.0);
-            let timeline_h = if self.watch_show_timeline {
-                (avail * 0.32).clamp(90.0, 220.0)
-            } else {
-                0.0
-            };
-            let table_h = (avail - timeline_h - 8.0).max(100.0);
+            let table_h = (avail - 8.0).max(120.0);
 
             let endpoints = self
                 .watch
@@ -1949,72 +2081,6 @@ impl SecurityViewState {
                                     });
                                 });
                             });
-                    });
-            }
-
-            if self.watch_show_timeline && timeline_h > 0.0 {
-                ui.add_space(6.0);
-                ui.label(
-                    RichText::new(s.sec_watch_timeline_title)
-                        .strong()
-                        .color(p.text_primary)
-                        .size(12.5),
-                );
-                let events: Vec<_> = self
-                    .watch
-                    .timeline_newest_first()
-                    .into_iter()
-                    .cloned()
-                    .collect();
-                egui::ScrollArea::vertical()
-                    .id_salt("watch_timeline_scroll")
-                    .max_height(timeline_h)
-                    .show(ui, |ui| {
-                        if events.is_empty() {
-                            ui.label(
-                                RichText::new(s.sec_watch_timeline_empty)
-                                    .color(p.text_muted)
-                                    .size(11.0),
-                            );
-                        } else {
-                            for ev in events.iter().take(200) {
-                                let ts = chrono::DateTime::from_timestamp(ev.ts as i64, 0)
-                                    .map(|dt| {
-                                        dt.with_timezone(&chrono::Local)
-                                            .format("%H:%M:%S")
-                                            .to_string()
-                                    })
-                                    .unwrap_or_default();
-                                let remote = match (&ev.remote_ip, ev.remote_port) {
-                                    (Some(ip), Some(port)) => format!("{ip}:{port}"),
-                                    (Some(ip), None) => ip.clone(),
-                                    _ => String::new(),
-                                };
-                                let risk = ev
-                                    .risk_level
-                                    .map(|r| format!(" · {}", r.label()))
-                                    .unwrap_or_default();
-                                let reason = ev
-                                    .reason
-                                    .as_deref()
-                                    .map(|r| format!(" — {r}"))
-                                    .unwrap_or_default();
-                                let line = format!(
-                                    "{ts}  [{}]  {} {}{}{}",
-                                    ev.kind.label(),
-                                    ev.process_name,
-                                    remote,
-                                    risk,
-                                    reason
-                                );
-                                ui.label(
-                                    RichText::new(line)
-                                        .monospace()
-                                        .color(p.text_secondary)
-                                        .size(11.0),
-                                );
-                            }
-                        }
                     });
             }
         });

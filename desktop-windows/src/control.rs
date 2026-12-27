@@ -125,6 +125,7 @@ impl SharedAppControl {
     pub fn toggle_paused(&self) {
         let cur = self.paused.load(Ordering::Relaxed);
         self.paused.store(!cur, Ordering::Relaxed);
+        self.engine.risk_notify.set_paused(!cur);
         self.request_repaint_visible();
     }
 
@@ -148,6 +149,7 @@ impl SharedAppControl {
     /// Immediately show, unminimize, and focus the main window (works even from tray thread while hidden).
     pub fn show_main_window(&self) {
         self.main_visible.store(true, Ordering::SeqCst);
+        self.engine.risk_notify.set_main_visible(true);
         let hwnd = self.refresh_main_hwnd();
         if hwnd != 0 {
             win_hwnd::show_and_focus(hwnd);
@@ -164,6 +166,7 @@ impl SharedAppControl {
     /// Immediately hide the main window to the system tray.
     pub fn hide_main_window(&self) {
         self.main_visible.store(false, Ordering::SeqCst);
+        self.engine.risk_notify.set_main_visible(false);
         let hwnd = self.refresh_main_hwnd();
         if hwnd != 0 {
             win_hwnd::hide_window(hwnd);

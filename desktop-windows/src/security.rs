@@ -345,6 +345,25 @@ impl SecurityEngine {
         c: &ConnectionInfo,
         geo_label: Option<&str>,
     ) -> ConnectionRisk {
+        self.assess_connection_inner(c, geo_label, true)
+    }
+
+    /// Score a connection without recording first-outbound or fan-out state.
+    /// Tray notifications use this so a hidden window does not consume the later UI assessment.
+    pub fn assess_connection_preview(
+        self: &Arc<Self>,
+        c: &ConnectionInfo,
+        geo_label: Option<&str>,
+    ) -> ConnectionRisk {
+        self.assess_connection_inner(c, geo_label, false)
+    }
+
+    fn assess_connection_inner(
+        self: &Arc<Self>,
+        c: &ConnectionInfo,
+        geo_label: Option<&str>,
+        commit: bool,
+    ) -> ConnectionRisk {
         let signature = self.check_signature_cached(&c.app_path);
         let rip = normalize_ip(&c.remote_addr);
         let scope = classify_ip_scope(&rip);
@@ -477,13 +496,19 @@ impl SecurityEngine {
                 if level < bump {
                     level = bump;
                 }
-                seen.insert(app_key.clone());
-                save_seen_outbound(&seen);
+                if commit {
+                    seen.insert(app_key.clone());
+                    save_seen_outbound(&seen);
+                }
             }
         }
 
         // 7. Short-window multi-target fan-out (scan / spray)
-        if cfg.rule_multi_target && c.direction == "OUT" && !app_key.is_empty() && !rip.is_empty()
+        if commit
+            && cfg.rule_multi_target
+            && c.direction == "OUT"
+            && !app_key.is_empty()
+            && !rip.is_empty()
         {
             let window = cfg.multi_target_window_secs.max(5) as f64;
             let threshold = cfg.multi_target_threshold.max(3);
@@ -1349,6 +1374,12 @@ mod tests {
         .with_app_path(r"C:\Tools\brand-new-tool.exe");
         c.direction = "OUT".into();
 
+        let preview = engine.assess_connection_preview(&c, None);
+        assert!(
+            preview.reasons.iter().any(|x| x.contains("首次對外")),
+            "preview should report first outbound, got {:?}",
+            preview.reasons
+        );
         let r1 = engine.assess_connection(&c);
         assert!(
             r1.reasons.iter().any(|x| x.contains("首次對外")),
@@ -1356,6 +1387,11 @@ mod tests {
             r1.reasons
         );
         assert!(r1.level >= RiskLevel::Medium);
+        let preview_again = engine.assess_connection_preview(&c, None);
+        assert!(
+            !preview_again.reasons.iter().any(|x| x.contains("首次對外")),
+            "committed assessment should consume first outbound"
+        );
 
         // Second assessment of same app should not re-flag first-outbound.
         let r2 = engine.assess_connection(&c);
